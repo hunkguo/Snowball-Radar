@@ -4,15 +4,18 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>股票评论雷达 · 线索台</title>
-    <!-- 首屏防闪烁：在样式加载前按本地偏好设好主题（默认护眼暖色） -->
+    <!-- 首屏防闪烁：样式加载前按本地偏好设好主题（默认跟随操作系统） -->
     <script>
       (function () {
+        var theme = "auto";
         try {
           var p = JSON.parse(localStorage.getItem("xr3_read_prefs") || "{}");
-          document.documentElement.dataset.theme = p.theme === "dark" ? "dark" : "eye";
-        } catch (e) {
-          document.documentElement.dataset.theme = "eye";
-        }
+          if (p.theme === "eye") p.theme = "light";           // 兼容旧版本偏好
+          if (p.theme === "light" || p.theme === "dark" || p.theme === "auto") theme = p.theme;
+        } catch (e) {}
+        var systemDark = !!(window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+        document.documentElement.dataset.theme =
+          theme === "auto" ? (systemDark ? "dark" : "light") : theme;
       })();
     </script>
     <!-- Google tag (gtag.js) -->

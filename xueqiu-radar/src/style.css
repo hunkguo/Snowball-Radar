@@ -1,18 +1,7 @@
+/* 护眼暖色（浅色）：低蓝光米黄纸底 + 深褐字，非纯黑白，静态背景。
+   作为默认主题：auto 跟随系统判定为浅色、或用户手动选 light 时使用。 */
 :root {
-  --bg: #0f172a;
-  --panel: #1e293b;
-  --panel-2: #273449;
-  --border: #334155;
-  --text: #e2e8f0;
-  --muted: #94a3b8;
-  --accent: #38bdf8;
-  --green: #34d399;
-  --red: #f87171;
-  --amber: #fbbf24;
-}
-
-/* 护眼暖色主题（默认）：低蓝光米黄纸底 + 深褐字，非纯黑白，静态背景 */
-:root[data-theme="eye"] {
+  color-scheme: light;
   --bg: #efe8d9;
   --panel: #faf7ef;
   --panel-2: #f1ebdd;
@@ -24,7 +13,23 @@
   --red: #bb5149;
   --amber: #a9791f;
 }
-:root[data-theme="eye"] .clue .text { line-height: 1.8; }
+
+/* 深色：系统深色（auto）或用户手动选 dark 时由 JS 写入 data-theme="dark" */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0f172a;
+  --panel: #1e293b;
+  --panel-2: #273449;
+  --border: #334155;
+  --text: #e2e8f0;
+  --muted: #94a3b8;
+  --accent: #38bdf8;
+  --green: #34d399;
+  --red: #f87171;
+  --amber: #fbbf24;
+}
+/* 浅色护眼下正文行距更宽松，深色维持紧凑 */
+:root:not([data-theme="dark"]) .clue .text { line-height: 1.8; }
 
 * { box-sizing: border-box; }
 

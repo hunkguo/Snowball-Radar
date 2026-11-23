@@ -25,19 +25,42 @@ const favOnly = ref(false);                            // 只看收藏（收藏�
 const CLEAR_DAYS = [1, 3, 5, 7];
 const clearDays = ref(CLEAR_DAYS.includes(savedPrefs.clearDays) ? savedPrefs.clearDays : 3); // 清除范围（近 N 天资讯）
 
-// ── 护眼主题 + 休息提醒（本机偏好，存 localStorage）────────────
-// theme: "eye"(护眼暖色·默认) | "dark"(深色)；restReminder: 每 20 分钟提醒一次
-const theme = ref(savedPrefs.theme === "dark" ? "dark" : "eye");
+// ── 主题 + 休息提醒（本机偏好，存 localStorage）────────────
+// theme: "auto"(跟随操作系统·默认) | "light"(护眼暖色) | "dark"(深色)
+// 旧版本存的 "eye" 平滑迁移为 "light"。
+const THEME_MODES = ["auto", "light", "dark"];
+const _savedTheme = savedPrefs.theme === "eye" ? "light" : savedPrefs.theme;
+const theme = ref(THEME_MODES.includes(_savedTheme) ? _savedTheme : "auto");
 const restReminder = ref(savedPrefs.restReminder !== false); // 默认开启
 const showRestBanner = ref(false);
 let restTimer = null;
 const REST_INTERVAL_MS = 20 * 60 * 1000; // 20 分钟
 
+const THEME_META = {
+  auto:  { icon: "◐", label: "跟随系统", tip: "当前跟随操作系统主题，点击切换护眼浅色" },
+  light: { icon: "☀", label: "护眼浅色", tip: "当前护眼浅色主题，点击切换深色" },
+  dark:  { icon: "☾", label: "深色", tip: "当前深色主题，点击切回跟随系统" },
+};
+const themeMeta = computed(() => THEME_META[theme.value]);
+
+const darkMQ = (typeof window !== "undefined" && window.matchMedia)
+  ? window.matchMedia("(prefers-color-scheme: dark)") : null;
+// auto 时才读系统偏好；手动选 light/dark 后不再随系统变
+function resolvedTheme() {
+  return theme.value === "auto" ? (darkMQ && darkMQ.matches ? "dark" : "light") : theme.value;
+}
 function applyTheme() {
-  if (typeof document !== "undefined") document.documentElement.dataset.theme = theme.value;
+  if (typeof document !== "undefined") document.documentElement.dataset.theme = resolvedTheme();
+}
+function onSystemThemeChange() {
+  if (theme.value === "auto") applyTheme();
+}
+if (darkMQ) {
+  if (darkMQ.addEventListener) darkMQ.addEventListener("change", onSystemThemeChange);
+  else if (darkMQ.addListener) darkMQ.addListener(onSystemThemeChange);
 }
 function toggleTheme() {
-  theme.value = theme.value === "eye" ? "dark" : "eye";
+  theme.value = THEME_MODES[(THEME_MODES.indexOf(theme.value) + 1) % THEME_MODES.length];
   applyTheme();
   savePrefs();
 }
@@ -161,7 +184,7 @@ function onPopState() {
 }
 
 onMounted(async () => {
-  applyTheme();      // 应用护眼/深色主题（index.html 已预设，保持一致）
+  applyTheme();      // 应用主题偏好（auto 按系统解析；index.html 已预设防闪烁）
   setupRestTimer();  // 启动 20 分钟休息提醒
   readUrlState();
   await loadPage(true);
@@ -175,6 +198,10 @@ onUnmounted(() => {
   window.removeEventListener("popstate", onPopState);
   clearTimeout(searchTimer);
   if (restTimer) { clearInterval(restTimer); restTimer = null; }
+  if (darkMQ) {
+    if (darkMQ.removeEventListener) darkMQ.removeEventListener("change", onSystemThemeChange);
+    else if (darkMQ.removeListener) darkMQ.removeListener(onSystemThemeChange);
+  }
   teardownObserver();
   flushPendingReads(); // 离开前把还没提交的已读补发掉
 });
@@ -630,8 +657,8 @@ function origUrl(c) {
         <button
           class="theme-toggle"
           @click="toggleTheme"
-          :title="theme === 'eye' ? '当前护眼暖色主题，点击切换深色' : '当前深色主题，点击切换护眼暖色'"
-        ><span class="theme-icon">{{ theme === "eye" ? "◐" : "◑" }}</span>{{ theme === "eye" ? "护眼" : "深色" }}</button>
+          :title="themeMeta.tip"
+        ><span class="theme-icon">{{ themeMeta.icon }}</span>{{ themeMeta.label }}</button>
       </div>
     </div>
 
