@@ -890,8 +890,8 @@ function origUrl(c) {
     </div>
 
     <div class="float-nav" v-show="showToTop || showToBottom">
-      <button class="nav-btn" v-show="showToTop" @click="scrollToTop" aria-label="返回顶部" title="返回顶部">↑</button>
-      <button class="nav-btn" v-show="showToBottom" @click="scrollToBottom" aria-label="跳到页底" title="跳到页底">↓</button>
+      <button class="nav-btn up" v-show="showToTop" @click="scrollToTop" aria-label="返回顶部" title="返回顶部"><span class="chev" aria-hidden="true"></span></button>
+      <button class="nav-btn down" v-show="showToBottom" @click="scrollToBottom" aria-label="跳到页底" title="跳到页底"><span class="chev" aria-hidden="true"></span></button>
     </div>
   </div>
 </template>

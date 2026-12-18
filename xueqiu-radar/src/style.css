@@ -533,14 +533,22 @@ input:focus, select:focus { border-color: var(--accent); }
   border-radius: 0;
   background: transparent;
   color: var(--accent);
-  font-size: calc(20px * var(--fs));
-  line-height: 1;
   display: flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
   transition: background 0.15s ease, color 0.15s ease;
 }
+/* 细尖角箭头：用两条边框旋转得到，比文字箭头小且不受字体影响 */
+.nav-btn .chev {
+  display: block;
+  width: 9px;
+  height: 9px;
+  border-left: 2px solid currentColor;
+  border-top: 2px solid currentColor;
+}
+.nav-btn.up .chev { transform: rotate(45deg) translate(1px, 1px); }
+.nav-btn.down .chev { transform: rotate(225deg) translate(-1px, -1px); }
 .nav-btn + .nav-btn { border-top: 1px solid var(--border); }
 .nav-btn:hover { background: var(--accent); color: var(--panel); }
 .nav-btn:active { background: var(--accent); color: var(--panel); }
