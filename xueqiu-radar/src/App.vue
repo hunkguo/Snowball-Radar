@@ -889,7 +889,9 @@ function origUrl(c) {
       <span class="v-dot"></span>代码版本 <code>{{ BUILD_HASH }}</code> · 构建于 {{ BUILD_TIME }}
     </div>
 
-    <button class="to-top to-bottom" v-show="showToBottom" @click="scrollToBottom" aria-label="跳到页底" title="跳到页底">↓</button>
-    <button class="to-top" v-show="showToTop" @click="scrollToTop" aria-label="返回顶部" title="返回顶部">↑</button>
+    <div class="float-nav" v-show="showToTop || showToBottom">
+      <button class="nav-btn" v-show="showToBottom" @click="scrollToBottom" aria-label="跳到页底" title="跳到页底">↓</button>
+      <button class="nav-btn" v-show="showToTop" @click="scrollToTop" aria-label="返回顶部" title="返回顶部">↑</button>
+    </div>
   </div>
 </template>
