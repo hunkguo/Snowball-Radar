@@ -2,6 +2,9 @@
    作为默认主题：auto 跟随系统判定为浅色、或用户手动选 light 时使用。 */
 :root {
   color-scheme: light;
+  /* 字号倍率：由 JS 按用户偏好写入，所有 font-size 用 calc(Npx * var(--fs)) 统一缩放。
+     不用 zoom —— 它会改变 getBoundingClientRect 口径，影响滚动已读的可见面积判断。 */
+  --fs: 1;
   --bg: #efe8d9;
   --panel: #faf7ef;
   --panel-2: #f1ebdd;
@@ -55,8 +58,8 @@ a { color: var(--accent); text-decoration: none; }
   gap: 8px;
   margin-bottom: 16px;
 }
-.topbar h1 { font-size: 18px; margin: 0; font-weight: 600; }
-.topbar .sub { color: var(--muted); font-size: 12px; }
+.topbar h1 { font-size: calc(18px * var(--fs)); margin: 0; font-weight: 600; }
+.topbar .sub { color: var(--muted); font-size: calc(12px * var(--fs)); }
 .topbar-actions { display: flex; gap: 8px; }
 
 button {
@@ -66,7 +69,7 @@ button {
   border-radius: 8px;
   padding: 6px 12px;
   cursor: pointer;
-  font-size: 13px;
+  font-size: calc(13px * var(--fs));
 }
 button:hover { border-color: var(--accent); }
 
@@ -76,7 +79,7 @@ input, select {
   border: 1px solid var(--border);
   border-radius: 8px;
   padding: 6px 10px;
-  font-size: 13px;
+  font-size: calc(13px * var(--fs));
   outline: none;
 }
 input:focus, select:focus { border-color: var(--accent); }
@@ -98,9 +101,9 @@ input:focus, select:focus { border-color: var(--accent); }
 }
 .round-item:hover { border-color: var(--accent); }
 .round-item .title { font-weight: 500; }
-.round-item .meta { color: var(--muted); font-size: 12px; margin-top: 4px; }
+.round-item .meta { color: var(--muted); font-size: calc(12px * var(--fs)); margin-top: 4px; }
 .badge {
-  font-size: 11px;
+  font-size: calc(11px * var(--fs));
   padding: 2px 8px;
   border-radius: 999px;
   border: 1px solid var(--border);
@@ -117,7 +120,7 @@ input:focus, select:focus { border-color: var(--accent); }
 }
 /* 收藏筛选：与已读状态正交，打开时即便已读也显示 */
 .filters .fav-filter {
-  font-size: 13px;
+  font-size: calc(13px * var(--fs));
   padding: 0 12px;
   background: var(--panel);
   color: var(--muted);
@@ -148,7 +151,7 @@ input:focus, select:focus { border-color: var(--accent); }
   width: fit-content;
 }
 .section-tabs .tab {
-  font-size: 13px;
+  font-size: calc(13px * var(--fs));
   padding: 5px 14px;
   border-radius: 999px;
   border: 1px solid transparent;
@@ -166,17 +169,17 @@ input:focus, select:focus { border-color: var(--accent); }
 }
 
 .group-title {
-  font-size: 15px;
+  font-size: calc(15px * var(--fs));
   font-weight: 600;
   margin: 14px 0 6px;
   display: flex;
   align-items: baseline;
   gap: 8px;
 }
-.group-title .count { color: var(--muted); font-size: 12px; font-weight: 400; }
+.group-title .count { color: var(--muted); font-size: calc(12px * var(--fs)); font-weight: 400; }
 
 .day-divider {
-  font-size: 13px;
+  font-size: calc(13px * var(--fs));
   font-weight: 600;
   color: var(--accent);
   background: var(--panel-2);
@@ -199,7 +202,7 @@ input:focus, select:focus { border-color: var(--accent); }
   background: var(--panel);
   border: 1px solid var(--border);
   border-radius: 10px;
-  font-size: 13px;
+  font-size: calc(13px * var(--fs));
 }
 .readbar .rchk {
   display: inline-flex;
@@ -213,7 +216,7 @@ input:focus, select:focus { border-color: var(--accent); }
 .readbar .rstat { color: var(--muted); }
 .readbar .rstat b { color: var(--green); font-variant-numeric: tabular-nums; }
 .rbtn {
-  font-size: 12px;
+  font-size: calc(12px * var(--fs));
   padding: 5px 11px;
   background: var(--panel);
   color: var(--text);
@@ -233,7 +236,7 @@ input:focus, select:focus { border-color: var(--accent); }
   color: var(--muted);
 }
 .readbar .rclear select {
-  font-size: 12px;
+  font-size: calc(12px * var(--fs));
   padding: 4px 6px;
   background: var(--panel);
   color: var(--text);
@@ -266,12 +269,12 @@ input:focus, select:focus { border-color: var(--accent); }
 /* 收藏的卡片用琥珀色左边框标记（优先于已读的绿色） */
 .clue.fav { border-left-color: var(--amber); }
 /* 已读小标记：轻量提示，不影响正文阅读 */
-.clue .head .read-flag { font-size: 11px; color: var(--green); white-space: nowrap; }
+.clue .head .read-flag { font-size: calc(11px * var(--fs)); color: var(--green); white-space: nowrap; }
 
 /* 单条收藏按钮（已读按钮已移除，阅读状态由滚动自动标记） */
 .clue .head .fav-toggle {
   margin-left: auto;
-  font-size: 11px;
+  font-size: calc(11px * var(--fs));
   padding: 1px 9px;
   border-radius: 999px;
   border: 1px solid var(--border);
@@ -290,7 +293,7 @@ input:focus, select:focus { border-color: var(--accent); }
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-  font-size: 12px;
+  font-size: calc(12px * var(--fs));
   color: var(--muted);
   margin-bottom: 6px;
 }
@@ -303,7 +306,7 @@ input:focus, select:focus { border-color: var(--accent); }
 .clue .who .who-link { color: var(--accent); font-weight: 600; text-decoration: none; }
 .clue .who .who-link:hover { text-decoration: underline; }
 .clue .src {
-  font-size: 10px;
+  font-size: calc(10px * var(--fs));
   padding: 1px 7px;
   border-radius: 999px;
   border: 1px solid var(--border);
@@ -316,28 +319,28 @@ input:focus, select:focus { border-color: var(--accent); }
 .clue .src.unknown { color: var(--muted); }
 /* 重复命中标记：同一线索被多轮抓到的次数（全局去重后仅存一份） */
 .clue .hit {
-  font-size: 10px;
+  font-size: calc(10px * var(--fs));
   padding: 1px 6px;
   border-radius: 999px;
   color: var(--muted);
   border: 1px dashed var(--border);
   cursor: help;
 }
-.clue .text { font-size: 15px; line-height: 1.65; white-space: pre-wrap; word-break: break-word; }
+.clue .text { font-size: calc(15px * var(--fs)); line-height: 1.65; white-space: pre-wrap; word-break: break-word; }
 .clue .meta {
   margin-top: 8px;
   display: flex;
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-  font-size: 12px;
+  font-size: calc(12px * var(--fs));
   color: var(--muted);
 }
 /* 允许 flex 子项收缩，避免长串把卡片撑宽 */
 .clue .meta > * { min-width: 0; }
 .clue .meta .score { font-weight: 600; }
 .clue .meta .jev {
-  font-size: 11px;
+  font-size: calc(11px * var(--fs));
   font-weight: 600;
   color: var(--green);
   background: rgba(34, 197, 94, 0.12);
@@ -346,7 +349,7 @@ input:focus, select:focus { border-color: var(--accent); }
   padding: 1px 7px;
 }
 .clue .meta .stock {
-  font-size: 11px;
+  font-size: calc(11px * var(--fs));
   color: var(--text);
   background: var(--panel-2);
   border: 1px solid var(--border);
@@ -358,7 +361,7 @@ input:focus, select:focus { border-color: var(--accent); }
 .clue .tags { margin-top: 6px; }
 .clue .tag {
   display: inline-block;
-  font-size: 11px;
+  font-size: calc(11px * var(--fs));
   color: var(--muted);
   background: var(--panel-2);
   border-radius: 6px;
@@ -370,7 +373,7 @@ input:focus, select:focus { border-color: var(--accent); }
 }
 /* 「原文」按钮：跳转来源站原页查看上下文 */
 .clue .meta .orig {
-  font-size: 11px;
+  font-size: calc(11px * var(--fs));
   font-weight: 600;
   color: var(--accent);
   background: rgba(56, 189, 248, 0.12);
@@ -383,7 +386,7 @@ input:focus, select:focus { border-color: var(--accent); }
 }
 .clue .meta .orig:hover { background: rgba(56, 189, 248, 0.22); border-color: var(--accent); }
 .score-dot {
-  font-size: 12px;
+  font-size: calc(12px * var(--fs));
   font-weight: 600;
   padding: 1px 7px;
   border-radius: 6px;
@@ -422,7 +425,7 @@ input:focus, select:focus { border-color: var(--accent); }
   color: var(--text);
   border: 1px solid var(--border);
   border-radius: 9px;
-  font-size: 13px;
+  font-size: calc(13px * var(--fs));
   font-variant-numeric: tabular-nums;
   cursor: pointer;
   user-select: none;
@@ -460,7 +463,7 @@ input:focus, select:focus { border-color: var(--accent); }
   gap: 6px;
   margin-left: 4px;
   color: var(--muted);
-  font-size: 13px;
+  font-size: calc(13px * var(--fs));
   white-space: nowrap;
 }
 .pager .pg-jump input {
@@ -472,7 +475,7 @@ input:focus, select:focus { border-color: var(--accent); }
   border: 1px solid var(--border);
   border-radius: 8px;
   color: var(--text);
-  font-size: 13px;
+  font-size: calc(13px * var(--fs));
   font-variant-numeric: tabular-nums;
 }
 .pager .pg-jump input:focus { outline: none; border-color: var(--accent); }
@@ -489,7 +492,7 @@ input:focus, select:focus { border-color: var(--accent); }
   gap: 14px;
   text-align: center;
   color: var(--muted);
-  font-size: 12px;
+  font-size: calc(12px * var(--fs));
   font-variant-numeric: tabular-nums;
   margin: 2px 0 0;
 }
@@ -505,7 +508,7 @@ input:focus, select:focus { border-color: var(--accent); }
   background: var(--accent);
   color: #06283d;
   border: none;
-  font-size: 22px;
+  font-size: calc(22px * var(--fs));
   line-height: 1;
   cursor: pointer;
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.4);
@@ -523,7 +526,7 @@ input:focus, select:focus { border-color: var(--accent); }
 .app-version {
   text-align: center;
   color: var(--muted);
-  font-size: 11px;
+  font-size: calc(11px * var(--fs));
   padding: 4px 0 26px;
   opacity: 0.75;
 }
@@ -533,7 +536,7 @@ input:focus, select:focus { border-color: var(--accent); }
   border: 1px solid var(--border);
   border-radius: 5px;
   padding: 1px 5px;
-  font-size: 11px;
+  font-size: calc(11px * var(--fs));
 }
 .app-version .v-dot {
   display: inline-block;
@@ -551,6 +554,32 @@ input:focus, select:focus { border-color: var(--accent); }
 }
 .theme-toggle .theme-icon { margin-right: 4px; }
 
+/* 字号调节：一组紧凑按钮，A− / 当前百分比(点击重置) / A+ */
+.font-ctl {
+  display: inline-flex;
+  align-items: stretch;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.font-ctl .font-btn {
+  border: 0;
+  border-radius: 0;
+  background: var(--panel-2);
+  padding: 6px 9px;
+  font-size: calc(12px * var(--fs));
+  line-height: 1.2;
+}
+.font-ctl .font-btn + .font-btn { border-left: 1px solid var(--border); }
+.font-ctl .font-btn:hover:not(:disabled) { background: var(--panel); }
+.font-ctl .font-btn:disabled { opacity: 0.4; cursor: default; }
+.font-ctl .font-val {
+  min-width: 46px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
 /* 休息提醒：柔和横幅，从顶部滑入，不遮挡阅读区主体 */
 .rest-banner {
   position: fixed;
@@ -565,15 +594,15 @@ input:focus, select:focus { border-color: var(--accent); }
   background: var(--panel-2);
   border-bottom: 1px solid var(--border);
   color: var(--text);
-  font-size: 13px;
+  font-size: calc(13px * var(--fs));
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12);
   animation: restSlide 0.35s ease-out;
 }
-.rest-banner .rest-icon { font-size: 16px; }
+.rest-banner .rest-icon { font-size: calc(16px * var(--fs)); }
 .rest-banner .rest-text b { color: var(--accent); }
 .rest-banner .rest-close {
   padding: 3px 12px;
-  font-size: 12px;
+  font-size: calc(12px * var(--fs));
 }
 @keyframes restSlide {
   from { transform: translateY(-100%); opacity: 0; }

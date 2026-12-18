@@ -88,8 +88,8 @@ async function ingest(body, env) {
   const rawCandidates = Array.isArray(body && body.candidates) ? body.candidates : [];
   const comments = Array.isArray(body && body.comments) ? body.comments : [];
 
-  // 客户端传来的"已去重线索"清单（可选，用于省一次 SELECT）
-  const clientSeen = Array.isArray(body && body.seen_clue_ids) ? body.seen_clue_ids.map(String) : null;
+  // 注：旧版曾接收 body.seen_clue_ids，但服务端去重完全由「查库 + UPSERT」保证，
+  // 该字段从未参与逻辑，已移除；客户端去重交给 /api/exists 探针即可。
 
   // 客户端传来的"本轮候选总数"（含被客户端探针跳过的重复）
   // 用于在 rounds 表如实记录「本轮候选 N 条，其中 M 条是重复」
@@ -310,15 +310,23 @@ async function handleHits(env, request) {
   let updated = 0;
   for (let i = 0; i < stmts.length; i += BATCH_LIMIT) {
     const r = await env.DB.batch(stmts.slice(i, i + BATCH_LIMIT));
-    updated += (r && r.length) || 0;
+    // 返回实际受影响行数，而不是 batch 里的语句条数（两者不一定相等）
+    for (const one of (r || [])) updated += (one && one.meta && one.meta.changes) || 0;
   }
   return json({ ok: true, updated });
 }
 
 // 解析分页 / 筛选参数
+// 安全解析整数：parseInt("abc") = NaN，NaN 一路带进 .bind() 会让 D1 报错 → 500。
+// 统一在这里兜底到默认值。
+function safeInt(v, def, lo, hi) {
+  const n = parseInt(v, 10);
+  if (!Number.isFinite(n)) return def;
+  return Math.min(hi, Math.max(lo, n));
+}
 function parseQuery(url) {
-  const limit = Math.min(Math.max(parseInt(url.searchParams.get("limit") || "50", 10), 1), MAX_PAGE);
-  const offset = Math.max(parseInt(url.searchParams.get("offset") || "0", 10), 0);
+  const limit = safeInt(url.searchParams.get("limit") || "", 50, 1, MAX_PAGE);
+  const offset = safeInt(url.searchParams.get("offset") || "", 0, 0, Number.MAX_SAFE_INTEGER);
   const order = url.searchParams.get("order") === "asc" ? "ASC" : "DESC";
   const stock = (url.searchParams.get("stock") || "").trim();
   const q = (url.searchParams.get("q") || "").trim();
@@ -334,6 +342,12 @@ function parseQuery(url) {
   const favorite = url.searchParams.get("favorite") === "1";
   return { limit, offset, order, stock, q, minScore, sort, section, unread, favorite };
 }
+
+// LIKE 通配符转义：用户输入 "%" / "_" 时应当是字面量，而不是"匹配全部"。
+function escapeLike(s) {
+  return String(s).replace(/[\\%_]/g, (m) => "\\" + m);
+}
+const LKE = " ESCAPE '\\'";
 
 // 组装 WHERE 与绑定参数；favorite 打开时强制忽略 unread
 function buildWhere({ stock, q, minScore, round, section, unread, favorite }) {
@@ -351,8 +365,11 @@ function buildWhere({ stock, q, minScore, round, section, unread, favorite }) {
   } else if (section) {
     where.push("section = ?"); binds.push(section);
   }
-  if (stock) { where.push("stocks LIKE ?"); binds.push("%" + stock + "%"); }
-  if (q) { where.push("(text LIKE ? OR user_name LIKE ?)"); binds.push("%" + q + "%", "%" + q + "%"); }
+  if (stock) { where.push("stocks LIKE ?" + LKE); binds.push("%" + escapeLike(stock) + "%"); }
+  if (q) {
+    where.push("(text LIKE ?" + LKE + " OR user_name LIKE ?" + LKE + ")");
+    binds.push("%" + escapeLike(q) + "%", "%" + escapeLike(q) + "%");
+  }
   if (minScore != null) { where.push("score >= ?"); binds.push(minScore); }
   const clause = where.length ? "WHERE " + where.join(" AND ") : "";
   return { clause, binds };
@@ -380,10 +397,18 @@ async function handleClues(env, url) {
   const round = url.searchParams.get("round") || "";
   const { clause, binds } = buildWhere({ stock, q, minScore, round, section, unread, favorite });
 
-  const { results: t } = await env.DB.prepare(
-    `SELECT COUNT(*) AS n FROM clues ${clause}`
+  // 一次往返拿齐 3 个计数（原来分 4 条 SQL：clues COUNT、reads COUNT、
+  // favorites COUNT、clues SELECT）。D1 每次往返都是一次网络调用，合并后省一半。
+  const { results: cnt } = await env.DB.prepare(
+    `SELECT
+       (SELECT COUNT(*) FROM clues ${clause}) AS total,
+       (SELECT COUNT(*) FROM reads) AS read_total,
+       (SELECT COUNT(*) FROM favorites) AS fav_total`
   ).bind(...binds).all();
-  const total = (t && t[0] && t[0].n) || 0;
+  const c0 = (cnt && cnt[0]) || {};
+  const total = c0.total || 0;
+  const readTotal = c0.read_total || 0;
+  const favTotal = c0.fav_total || 0;
 
   // 排序：默认按时间(ts)；sort=jev 时按 Jev 价值分降序（价值优先浏览）
   const orderBy = sort === "jev"
@@ -402,10 +427,6 @@ async function handleClues(env, url) {
     tags: safeJson(r.tags, []),
     stocks: safeJson(r.stocks, []),
   }));
-  const { results: rt } = await env.DB.prepare("SELECT COUNT(*) AS n FROM reads").all();
-  const readTotal = (rt && rt[0] && rt[0].n) || 0;
-  const { results: ft } = await env.DB.prepare("SELECT COUNT(*) AS n FROM favorites").all();
-  const favTotal = (ft && ft[0] && ft[0].n) || 0;
   return json({
     clues,
     total,

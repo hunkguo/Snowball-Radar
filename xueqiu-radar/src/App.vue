@@ -84,11 +84,42 @@ function dismissRest() {
   setupRestTimer(); // 关掉后重新开始 20 分钟计时
 }
 
+// ── 字号缩放（本机偏好）─────────────────────────────────────
+// 用 CSS 变量 --fs 统一缩放所有 font-size，避免 zoom 影响布局宽度和
+// getBoundingClientRect（滚动已读的可见面积计算依赖它，zoom 会把它算错）。
+const FONT_MIN = 0.85, FONT_MAX = 1.4, FONT_STEP = 0.1;
+function normScale(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return 1;
+  return Math.round(Math.min(FONT_MAX, Math.max(FONT_MIN, n)) * 100) / 100;
+}
+const fontScale = ref(normScale(savedPrefs.fontScale));
+const fontPct = computed(() => Math.round(fontScale.value * 100) + "%");
+const fontAtMin = computed(() => fontScale.value <= FONT_MIN + 0.001);
+const fontAtMax = computed(() => fontScale.value >= FONT_MAX - 0.001);
+function applyFontScale() {
+  if (typeof document !== "undefined") {
+    document.documentElement.style.setProperty("--fs", String(fontScale.value));
+  }
+}
+function changeFont(delta) {
+  const next = normScale(fontScale.value + delta);
+  if (next === fontScale.value) return;
+  fontScale.value = next;
+  applyFontScale();
+  savePrefs();
+}
+function resetFont() {
+  fontScale.value = 1;
+  applyFontScale();
+  savePrefs();
+}
+
 function savePrefs() {
   try {
     localStorage.setItem(PREFS_KEY, JSON.stringify({
       hideRead: hideRead.value, autoMark: autoMark.value, clearDays: clearDays.value,
-      theme: theme.value, restReminder: restReminder.value,
+      theme: theme.value, restReminder: restReminder.value, fontScale: fontScale.value,
     }));
   } catch { /* 隐私模式下忽略 */ }
 }
@@ -185,6 +216,7 @@ function onPopState() {
 
 onMounted(async () => {
   applyTheme();      // 应用主题偏好（auto 按系统解析；index.html 已预设防闪烁）
+  applyFontScale();  // 应用字号倍率（index.html 已预设防闪烁）
   setupRestTimer();  // 启动 20 分钟休息提醒
   readUrlState();
   await loadPage(true);
@@ -240,14 +272,16 @@ async function loadPage(withRounds = false) {
       rounds.value = r || [];
       clues.value = pg.clues || [];
       total.value = pg.total || 0;
-      readTotal.value = pg.read_total || readTotal.value;
-      favTotal.value = pg.fav_total || favTotal.value;
+      // 用 ?? 而非 ||：清空已读/收藏后服务端返回 0，旧写法会把 0 当 falsy 而保留旧计数
+      readTotal.value = pg.read_total ?? readTotal.value;
+      favTotal.value = pg.fav_total ?? favTotal.value;
     } else {
       const pg = await fetchCluesPage(params);
       clues.value = pg.clues || [];
       total.value = pg.total || 0;
-      readTotal.value = pg.read_total || readTotal.value;
-      favTotal.value = pg.fav_total || favTotal.value;
+      // 用 ?? 而非 ||：清空已读/收藏后服务端返回 0，旧写法会把 0 当 falsy 而保留旧计数
+      readTotal.value = pg.read_total ?? readTotal.value;
+      favTotal.value = pg.fav_total ?? favTotal.value;
     }
     // 每次换页后重建滚动观察器：新卡片进入视野停留 2 秒即自动标记已读
     await nextTick();
@@ -448,10 +482,12 @@ async function doClear(fn, label) {
   }
 }
 
-function onReadPrefChange() {
+async function onReadPrefChange() {
   savePrefs();
-  flushPendingReads();
-  loadPage();
+  // 必须等本机待提交的已读标记写完再拉列表，否则「隐藏已读」刚打开时
+  // 服务端过滤用的还是旧状态，刚标过的卡片又会出现（竞态）。
+  await flushPendingReads();
+  await loadPage();
 }
 function onAutoMarkChange() {
   savePrefs();
@@ -659,6 +695,11 @@ function origUrl(c) {
           @click="toggleTheme"
           :title="themeMeta.tip"
         ><span class="theme-icon">{{ themeMeta.icon }}</span>{{ themeMeta.label }}</button>
+        <span class="font-ctl" title="调整全站字号，偏好存本机；点中间百分比可重置为 100%">
+          <button class="font-btn" @click="changeFont(-FONT_STEP)" :disabled="fontAtMin" aria-label="缩小字号">A−</button>
+          <button class="font-btn font-val" @click="resetFont" :title="'当前 ' + fontPct + '，点击重置为 100%'">{{ fontPct }}</button>
+          <button class="font-btn" @click="changeFont(FONT_STEP)" :disabled="fontAtMax" aria-label="放大字号">A+</button>
+        </span>
       </div>
     </div>
 

@@ -4,18 +4,21 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>股票评论雷达 · 线索台</title>
-    <!-- 首屏防闪烁：样式加载前按本地偏好设好主题（默认跟随操作系统） -->
+    <!-- 首屏防闪烁：样式加载前按本地偏好设好主题（默认跟随操作系统）与字号倍率 -->
     <script>
       (function () {
-        var theme = "auto";
+        var theme = "auto", fs = 1;
         try {
           var p = JSON.parse(localStorage.getItem("xr3_read_prefs") || "{}");
           if (p.theme === "eye") p.theme = "light";           // 兼容旧版本偏好
           if (p.theme === "light" || p.theme === "dark" || p.theme === "auto") theme = p.theme;
+          var n = Number(p.fontScale);
+          if (isFinite(n) && n >= 0.85 && n <= 1.4) fs = Math.round(n * 100) / 100;
         } catch (e) {}
         var systemDark = !!(window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
-        document.documentElement.dataset.theme =
-          theme === "auto" ? (systemDark ? "dark" : "light") : theme;
+        var root = document.documentElement;
+        root.dataset.theme = theme === "auto" ? (systemDark ? "dark" : "light") : theme;
+        root.style.setProperty("--fs", String(fs));
       })();
     </script>
     <!-- Google tag (gtag.js) -->

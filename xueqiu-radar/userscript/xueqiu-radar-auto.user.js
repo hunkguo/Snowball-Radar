@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         雪球雷达 · 无人值守保号版 v3
 // @namespace    https://snowball-radar.local/userscript
-// @version      3.5.2
+// @version      3.5.3
 // @description  油猴全自动抓取雪球评论（推荐 / 热门 / 关注 三源）并上传 Worker。打开即后台常驻，无需点击。含实测校准的选择器、账号池轮换、WAF/封号自动退避、跨轮断点续跑。
 // @author       hunk / WorkBuddy
 // @match        https://xueqiu.com/*
@@ -40,6 +40,15 @@
   //     → 必须用 [class*="..."] 子串匹配，实测有效
   //  4. 未登录访问 /<post_id> 会被重定向回首页
   //  5. 热门列表 items[].id 是序号（973959），真实帖子 id 在 original_status.id
+  // ══════════════════════════════════════════════════════════════
+  //  v3.5.3 审查优化（2026-12-18）：
+  //   · 抓取请求全部限时（fetch AbortController + GM_xmlhttpRequest timeout），
+  //     避免一次挂起让主循环永久卡在 running 状态；
+  //   · 尾部页遇 WAF / 账号受限 / 掉登录立即向上传递退避，不再当「部分成功」继续发帖；
+  //   · 用响应里的 maxPage 校准 12 小时缓存，帖子评论增长后不会一直漏掉新页；
+  //   · 补齐 post_author_id（帖子作者数字 ID），前端「原文 ↗」链接恢复可用；
+  //   · 关闭页面时不再用 sendBeacon（无法带鉴权头必 401），改 fetch keepalive；
+  //   · 单轮内连续 3 帖全空立即降频；无 id 评论直接跳过，不再折叠成 "undefined"。
   // ══════════════════════════════════════════════════════════════
 
   const NS = "xr3_";
@@ -621,6 +630,7 @@
             "Accept": "application/json, text/plain, */*",
             "Referer": "https://www.xueqiu.com/",
           },
+          timeout: 15000,   // 兜底通道也必须限时，否则 Promise 可能永远 pending
           onload: (res) => resolve({
             resp: { ok: res.status >= 200 && res.status < 300, status: res.status },
             txt: res.responseText || "",
@@ -634,14 +644,22 @@
 
   async function xqJson(url) {
     let resp, txt;
+    // fetch 通道必须有限时：没有超时的话，一次挂起就会让 loop() 永远停在 ST.running=true，
+    // 看门狗因 ST.running 不补跑、主控心跳照跳却什么都没抓 —— 表现为"脚本悄悄死了"。
+    // 超时/被 CSP 拦掉后统一走 GM_xmlhttpRequest 兜底通道。
+    const ctrl = (typeof AbortController !== "undefined") ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), 15000) : null;
     try {
       resp = await fetch(url, {
         credentials: "include",
         headers: { "X-Requested-With":"XMLHttpRequest", "Accept":"application/json, text/plain, */*" },
         cache: "no-store",
+        ...(ctrl ? { signal: ctrl.signal } : {}),
       });
       txt = await resp.text();
+      if (timer) clearTimeout(timer);
     } catch (e) {
+      if (timer) clearTimeout(timer);
       const fb = await gmFetch(url);
       if (fb === null) return { ok:false, kind:"network", data:null };
       resp = fb.resp; txt = fb.txt;
@@ -840,13 +858,30 @@
     return { posts: posts.slice(0, limit), kind:"ok", raw: items.length };
   }
 
+  // 从尾部页往前挑「还没问过」的页，直到用满预算。抽成纯函数便于核对边界：
+  // commentPages=3 且刚做过 page=1 探测 → budget=2 → 取 [maxPage, maxPage-1]；
+  // maxPage 很小时最多取到 page=2（page=1 已抓过），不会重复请求。
+  function pickTailPages(maxPage, budget, alreadyAsked) {
+    const out = [];
+    const asked = new Set(alreadyAsked || []);
+    for (let t = maxPage; t >= 1 && out.length < budget; t--) {
+      if (asked.has(t)) continue;
+      asked.add(t);
+      out.push(t);
+    }
+    return out;
+  }
+
   async function getComments(postId) {
     const out = []; const ids = new Set();
     const push = (list) => {
       let added = 0;
       for (const c of list) {
+        // 无 id 的评论无法去重/入库：String(undefined)="undefined" 会把它们全折叠成一条，
+        // 且污染 ids 集合导致后面正常的无 id 评论全被丢。直接跳过更安全。
+        if (!c || c.id == null) continue;
         const cid = String(c.id);
-        if (!cid || ids.has(cid)) continue;
+        if (!cid || cid === "undefined" || ids.has(cid)) continue;
         ids.add(cid);
         const cu = c.user || {};
         out.push({
@@ -864,6 +899,7 @@
     let maxPage = mpGet(postId);
     let probe = null;          // 无缓存时，第 1 次探测请求拿到的列表
     let partial = false;       // 中途有页面失败（保留已抓到的，不整帖放弃）
+    let pageGrew = false;      // 本轮发现页数比缓存大（下轮就能抓到新增的最新评论）
 
     // 阶段一：不知道总页数 → 用一次请求探测（这 20 条也照收，不浪费）
     if (!maxPage) {
@@ -879,28 +915,34 @@
     // 阶段二：剩余请求预算全部投给【尾部页】。
     // 实测：comments.json 按时间升序返回，尾部页 = 最新评论 = 人在页面上看到的那批。
     const budget = Math.max(0, CFG.commentPages - (probe ? 1 : 0));
-    const targets = [];
-    const askedPages = new Set(probe ? [1] : []);
-    for (let i = 0; i < budget; i++) {
-      const t = maxPage - i;
-      if (t < 1) break;
-      if (askedPages.has(t)) continue;   // 与探测页重复 → 跳过，避免白发一次请求
-      askedPages.add(t);
-      targets.push(t);
-    }
+    const targets = pickTailPages(maxPage, budget, probe ? [1] : []);
 
     if (probe) push(probe);
     for (const t of targets) {
       const r = await xqJson(`/statuses/comments.json?id=${postId}&page=${t}&count=20`);
-      if (!r.ok) { partial = true; break; }
+      if (!r.ok) {
+        // ⚠ 风控类失败必须向上传递给 loop 做退避。旧实现一律标 partial 并返回 kind:"ok"，
+        //   导致「命中 WAF / 账号受限」后仍继续抓后面的帖子，与「命中即止损」相悖，
+        //   也是最容易加重封号的一处。普通网络错误才保留「部分成功」。
+        if (r.kind === "waf" || r.kind === "blocked" || r.kind === "notlogin") {
+          return { comments: [], kind: r.kind, msg: r.msg };
+        }
+        partial = true; break;
+      }
       const list = (r.data && (r.data.comments || r.data.list)) || [];
+      // 顺手用响应里的 maxPage 校准缓存：帖子评论会持续增长，12 小时 TTL 内
+      // 旧缓存值偏小会让尾部页一直停在老页，漏掉新增的最新评论。
+      // 这里只更新缓存，不额外发请求；下一轮 mpGet 就能抓到新页。
+      const mp = +(r.data && r.data.maxPage) || 0;
+      if (mp > maxPage) { maxPage = mp; mpSet(postId, mp); pageGrew = true; }
+      else if (mp > 0 && mp < maxPage) { maxPage = mp; mpSet(postId, mp); }
       if (!list.length) break;
       push(list);
       if (list.length < 20) break;
       await sleep(rnd(LIMIT.PAGE_DELAY[0], LIMIT.PAGE_DELAY[1]));
     }
     return { comments: out, kind: "ok", tail: targets.length > 0,
-             maxPage, partial, cached: !probe };
+             maxPage, partial, cached: !probe, pageGrew };
   }
 
   // ══════════════════════════════════════════════════════════════
@@ -1010,6 +1052,9 @@
       local.add(c.id);
       cands.push({
         id:c.id, user_name:c.user_name||"", user_id:c.user_id||"", post_author:c.post_author||"",
+        // Worker 的 clues.post_author_id 用于前端「原文 ↗」拼 /<帖子作者ID>/<帖子ID>。
+        // 旧版只传 post_author（昵称），Worker 不认 → post_author_id 永远为空、原文链接不显示。
+        post_author_id: c.post_author_id || "",
         time_str:epochToBeijing(c.created_at,false), created_at:c.created_at,
         like_count:c.like_count, reply_count:c.reply_count, text:c.text,
         score, tags, stocks, section:c.section||"", post_id:c.post_id||"",
@@ -1259,12 +1304,18 @@
           }
           ROUND.posts++;
           ROUND.comments += cr.comments.length;
-          for (const c of cr.comments) { c.section=section; c.post_id=p.id; c.post_author=p.screen_name; all.push(c); }
+          for (const c of cr.comments) {
+            c.section = section; c.post_id = p.id;
+            c.post_author = p.screen_name;
+            c.post_author_id = p.user_id || "";   // 帖子作者的数字 ID，原文链接需要
+            all.push(c);
+          }
           if (cr.tail) ROUND.tailPages++;
           if (cr.cached) ROUND.cachedPages++;
           if (cr.partial) ROUND.partialPosts++;
           log(`  · ${p.screen_name} → ${cr.comments.length} 条` +
               (cr.tail ? `（最新页，该帖共 ${cr.maxPage} 页${cr.cached ? " · 页码已缓存" : ""}）` : "") +
+              (cr.pageGrew ? " · 页数增长已校准" : "") +
               (cr.partial ? " ⚠部分页失败" : ""));
           await sleep(rnd(LIMIT.POST_DELAY[0], LIMIT.POST_DELAY[1]));
         }
@@ -1348,10 +1399,11 @@
         log("· 无达标候选（评论 ID 已记入去重表）");
       }
 
-      // 连续空 → 降频
+      // 连续空 → 降频。另外「单轮内连着 3 帖全空」也立刻止损：推荐/热门都是热门帖，
+      // 不可能整批没评论，多半是登录态失效或被风控，等到第 3 轮才降频会白发很多请求。
       if (all.length === 0) {
         stat.empty = (stat.empty||0)+1;
-        if (stat.empty >= LIMIT.MAX_EMPTY) {
+        if (stat.empty >= LIMIT.MAX_EMPTY || emptyCount >= 3) {
           const wait = rnd(LIMIT.WAF_BACKOFF[0], LIMIT.WAF_BACKOFF[1])*60000;
           // 整轮全空几乎不可能是「帖子都无评论」（推荐/热门都是热门帖），
           // 更可能是登录态失效（匿名 comments.json 返回空）或被风控 → 提示去重新登录
@@ -1952,11 +2004,24 @@
     persist();
     // 主动交还主控锁：否则别的标签要等 6 分钟 TTL 才敢接管（刷新时尤其明显）
     try { if (leaderNow() === TAB_ID) GM_setValue(NS+"leader", ""); } catch (e) {}
-    // 页面关闭前尽量把缓冲发出去（用 sendBeacon 兜底，fetch 可能来不及）
-    if (pending.length && CFG.url && CFG.token) {
+    // 页面关闭前尽量把缓冲发出去。
+    // ⚠ 不能用 sendBeacon：它无法携带 Authorization 头，而 /api/ingest 要求 Bearer Token
+    //   → 必然 401，等于白发一次请求。改用 fetch(keepalive) 才带得上鉴权头。
+    //   缓冲本身已持久化，即使这次没发出去，boot() 启动时也会自动补传。
+    if (pending.length && pending.length <= 100 && CFG.url && CFG.token) {
       try {
-        const payload = buildPayload("auto", pending, pending.length);
-        navigator.sendBeacon(CFG.url, new Blob([JSON.stringify(payload)], { type: "application/json" }));
+        const body = JSON.stringify(buildPayload("auto", pending, pending.length));
+        // fetch keepalive 的请求体上限约 64KB，超了就别试，留给下次启动补传
+        if (body.length < 60000) {
+          fetch(CFG.url, {
+            method: "POST", keepalive: true,
+            headers: {
+              "Content-Type": "application/json; charset=utf-8",
+              "Authorization": "Bearer " + CFG.token,
+            },
+            body,
+          }).catch(() => {});
+        }
       } catch (e) {}
     }
   });
