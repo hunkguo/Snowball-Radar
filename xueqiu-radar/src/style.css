@@ -358,33 +358,43 @@ input:focus, select:focus { border-color: var(--accent); }
   overflow-wrap: anywhere;
   word-break: break-word;
 }
+/* 一线线索标记（v3.6.0 打分）：用主题变量取色，浅色护眼 / 深色都协调 */
+.clue .meta .lead-flag {
+  font-size: calc(11px * var(--fs));
+  font-weight: 600;
+  color: var(--amber);
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 1px 7px;
+  cursor: help;
+}
+/* 事件词是注释性信息：纯文字、不抢视觉；完整打分标签在 title 里可查 */
 .clue .tags { margin-top: 6px; }
+.clue .tags::before { content: "事件 · "; color: var(--muted); opacity: 0.75; }
 .clue .tag {
   display: inline-block;
   font-size: calc(11px * var(--fs));
   color: var(--muted);
-  background: var(--panel-2);
-  border-radius: 6px;
-  padding: 1px 6px;
-  margin: 2px 4px 0 0;
+  padding: 0;
+  margin: 2px 11px 0 0;
   max-width: 100%;
   overflow-wrap: anywhere;
   word-break: break-word;
 }
-/* 「原文」按钮：跳转来源站原页查看上下文 */
+/* 「原文」：低调文字链，与 meta 里其他信息同级，不另起一套高亮胶囊 */
 .clue .meta .orig {
   font-size: calc(11px * var(--fs));
-  font-weight: 600;
-  color: var(--accent);
-  background: rgba(56, 189, 248, 0.12);
-  border: 1px solid rgba(56, 189, 248, 0.4);
-  border-radius: 6px;
-  padding: 1px 7px;
-  margin-left: 2px;
+  color: var(--muted);
+  background: none;
+  border: 0;
+  border-bottom: 1px dashed var(--border);
+  border-radius: 0;
+  padding: 0 1px;
   text-decoration: none;
   cursor: pointer;
 }
-.clue .meta .orig:hover { background: rgba(56, 189, 248, 0.22); border-color: var(--accent); }
+.clue .meta .orig:hover { color: var(--accent); border-bottom-color: var(--accent); }
 .score-dot {
   font-size: calc(12px * var(--fs));
   font-weight: 600;

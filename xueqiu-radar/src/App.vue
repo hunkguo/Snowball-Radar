@@ -656,6 +656,24 @@ function scoreClass(s) {
   return "score-lo";
 }
 
+// 标签区只留对阅读有用的事件词：标的已在 meta 里作为正式标签展示，
+// density / combo / source / ops 等是打分调试信息，收进 title 保留可查，不再铺满卡片。
+function displayTags(c) {
+  const all = Array.isArray(c.tags) ? c.tags : [];
+  const ev = all.find((t) => typeof t === "string" && t.startsWith("event:"));
+  if (!ev) return [];
+  return ev.slice("event:".length).split(",").filter(Boolean).slice(0, 4);
+}
+function allTagsTitle(c) {
+  const all = Array.isArray(c.tags) ? c.tags : [];
+  return all.length ? "原始打分标签：" + all.join(" · ") : "";
+}
+// v3.6.0 起，命中的一手线索会在 meta 行单独标记，不混进调试标签里
+function isLead(c) {
+  const all = Array.isArray(c.tags) ? c.tags : [];
+  return all.some((t) => t === "insight:lead" || t === "insight:undisclosed" || t === "insight:rescue");
+}
+
 // 点击用户名 → 来源站用户主页（便于关注）
 function userUrl(c) {
   return c.user_id ? "https://xueqiu.com/u/" + encodeURIComponent(c.user_id) : "";
@@ -791,15 +809,16 @@ function origUrl(c) {
 
           <div class="meta">
             <span :class="['score', scoreClass(c.score)]">分 {{ c.score || 0 }}</span>
+            <span v-if="isLead(c)" class="lead-flag" title="命中一手信源与未公开经营指标，可能是产业链一线信息">◆ 一线线索</span>
             <span v-if="jevLabel(c)" class="jev" :title="`Jev 投资参考价值 ${jevLabel(c)}`">价值 {{ jevLabel(c) }}</span>
             <span>赞 {{ c.like_count || 0 }}</span>
             <span v-if="c.reply_count">· 回 {{ c.reply_count }}</span>
             <span v-for="(s, i) in (c.stocks || [])" :key="i" class="stock">{{ s }}</span>
-            <a v-if="origUrl(c)" class="orig" :href="origUrl(c)" target="_blank" rel="noopener noreferrer" title="在新标签打开原文（含上下文）">原文 ↗</a>
+            <a v-if="origUrl(c)" class="orig" :href="origUrl(c)" target="_blank" rel="noopener noreferrer" title="在新标签打开原文（含上下文）">原文</a>
           </div>
 
-          <div class="tags" v-if="c.tags && c.tags.length">
-            <span v-for="(t, i) in c.tags" :key="i" class="tag">{{ t }}</span>
+          <div class="tags" v-if="displayTags(c).length" :title="allTagsTitle(c)">
+            <span v-for="(t, i) in displayTags(c)" :key="i" class="tag">{{ t }}</span>
           </div>
         </div>
       </div>
