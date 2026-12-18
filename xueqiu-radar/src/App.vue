@@ -238,14 +238,24 @@ onUnmounted(() => {
   flushPendingReads(); // 离开前把还没提交的已读补发掉
 });
 
-// 返回顶部浮动按钮：滚动超过阈值才显示
+// 浮动导航按钮：返回顶部 / 跳到页底
 const showToTop = ref(false);
+const showToBottom = ref(false);
 function onScroll() {
-  showToTop.value = (window.scrollY || window.pageYOffset || 0) > 400;
+  const y = window.scrollY || window.pageYOffset || 0;
+  showToTop.value = y > 400;
+  // 页面足够长、且还没接近底部时才显示 ↓；到底后自动隐藏
+  const doc = document.documentElement;
+  const max = (doc.scrollHeight || document.body.scrollHeight || 0) - (window.innerHeight || 0);
+  showToBottom.value = max > 200 && y < max - 200;
   scheduleScan(); // 滚动兜底：即使 IO 回调因浏览器差异没来，也能标已读
 }
 function scrollToTop() {
   window.scrollTo({ top: 0, behavior: "smooth" });
+}
+function scrollToBottom() {
+  const doc = document.documentElement;
+  window.scrollTo({ top: doc.scrollHeight || document.body.scrollHeight || 0, behavior: "smooth" });
 }
 
 const currentParams = computed(() => ({
@@ -879,6 +889,7 @@ function origUrl(c) {
       <span class="v-dot"></span>代码版本 <code>{{ BUILD_HASH }}</code> · 构建于 {{ BUILD_TIME }}
     </div>
 
+    <button class="to-top to-bottom" v-show="showToBottom" @click="scrollToBottom" aria-label="跳到页底" title="跳到页底">↓</button>
     <button class="to-top" v-show="showToTop" @click="scrollToTop" aria-label="返回顶部" title="返回顶部">↑</button>
   </div>
 </template>

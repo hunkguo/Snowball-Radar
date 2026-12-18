@@ -531,6 +531,8 @@ input:focus, select:focus { border-color: var(--accent); }
 }
 .to-top:hover { transform: translateY(-2px); border: none; background: var(--accent); }
 .to-top:active { transform: translateY(0); }
+/* 跳到页底：与返回顶部同一位置上下排布，避免重叠 */
+.to-top.to-bottom { bottom: 78px; }
 
 /* 底部版本标识：一眼确认线上是否最新代码 */
 .app-version {
