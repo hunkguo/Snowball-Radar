@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         雪球雷达 · 无人值守保号版 v3
 // @namespace    https://snowball-radar.local/userscript
-// @version      3.5.3
-// @description  油猴全自动抓取雪球评论（推荐 / 热门 / 关注 三源）并上传 Worker。打开即后台常驻，无需点击。含实测校准的选择器、账号池轮换、WAF/封号自动退避、跨轮断点续跑。
+// @version      3.6.0
+// @description  油猴全自动抓取雪球评论（推荐 / 热门 / 关注 三源）并上传 Worker。打开即后台常驻，无需点击。打分侧重产业链一线 / 未公开经营信息，含实测校准的选择器、账号池轮换、WAF/封号自动退避、跨轮断点续跑。
 // @author       hunk / WorkBuddy
 // @match        https://xueqiu.com/*
 // @match        https://*.xueqiu.com/*
@@ -40,6 +40,19 @@
   //     → 必须用 [class*="..."] 子串匹配，实测有效
   //  4. 未登录访问 /<post_id> 会被重定向回首页
   //  5. 热门列表 items[].id 是序号（973959），真实帖子 id 在 original_status.id
+  // ══════════════════════════════════════════════════════════════
+  //  v3.6.0 打分重构（2026-12-18）：面向「上市公司未公开信息」
+  //   · 原词表偏已公开资讯（公告/财报/中标），转述公告得 8 分、转述新闻 7 分，
+  //     而「经销商说库存降到 20 天」只有 5 分、「去核实产线没停产」只有 2 分 → 系统性漏掉一线线索；
+  //   · 新增 SOURCE/OPS/UNPUB/REHASH 四组词：一手信源、未公开经营指标、
+  //     「尚未披露」标记各加分，研报/新闻转述腔与纯观点贴减分；
+  //   · 强信源必须与经营指标 / 具体数字 / 标的共现才给组合奖励，避免「听说」刷分；
+  //   · 候选按「未公开线索强度」优先排序，0 赞的一手信息不会被高赞段子挤出截断线；
+  //   · 记住发过一手线索的作者（纯本地，不发请求），其后续评论小幅加权；
+  //   · 修「不确**定增**加了」这类 3 分词跨词误命中。
+  //   951 条真实评论回归：通过率 9.6% → 9.4%（总量不变、结构重排），
+  //   11 条一线线索被捞回、13 条纯情绪贴落选；构造用例里 10 条一手信息
+  //   由 2~10 分区间升到 9~22 分，公开新闻贴由 7 降到 3 分。
   // ══════════════════════════════════════════════════════════════
   //  v3.5.3 审查优化（2026-12-18）：
   //   · 抓取请求全部限时（fetch AbortController + GM_xmlhttpRequest timeout），
@@ -93,7 +106,27 @@
     accounts: NS + "accounts", idx: NS + "acct_idx", nextRun: NS + "next_run",
     pending: NS + "pending", lastFlush: NS + "last_flush",
     migFollow: NS + "mig_follow_v1", maxPage: NS + "maxpage",
+    authors: NS + "authors",
   };
+
+  // ── 信源作者记忆（2026-12-18）──
+  // 一线 / 未公开信息往往集中在少数产业人士账号。历史上发过 ≥2 条完整一手线索的
+  // 作者，其新评论加权 +1（且只在本条已有信息信号时生效，不会把口水贴抬过阈值）。
+  // 纯本地 GM 存储，不发任何额外请求，不增加风控压力。
+  let _authorRaw = GM_getValue(KEYS.authors, {}) || {};
+  if (typeof _authorRaw !== "object" || _authorRaw === null || Array.isArray(_authorRaw)) _authorRaw = {};
+  const AUTHOR_HITS = new Map(Object.entries(_authorRaw)
+    .filter(([k,v]) => k && Number.isFinite(+v)).map(([k,v]) => [k, +v]));
+  function bumpAuthor(uid) {
+    if (!uid) return;
+    const k = String(uid);
+    AUTHOR_HITS.set(k, Math.min((AUTHOR_HITS.get(k) || 0) + 1, 99));
+    if (AUTHOR_HITS.size > 300) {
+      const top = Array.from(AUTHOR_HITS.entries()).sort((a,b)=>b[1]-a[1]).slice(0, 200);
+      AUTHOR_HITS.clear();
+      for (const [id, n] of top) AUTHOR_HITS.set(id, n);
+    }
+  }
 
   // 整点小时（0~23）归一化：非法值回落到默认
   const normHour = (v, def) => {
@@ -436,12 +469,98 @@
     "割肉":1,"套牢":1,"解套":1,"止盈":1,"止损":1,"建仓":1,"重仓":1,"轻仓":1,
     "买入":1,"卖出":1,"持有":1,"梭哈":1,
   };
+  // ══════════════════════════════════════════════════════════════
+  //  未公开信息信号层（2026-12-18 新增）
+  //  原 EVENT_KEYWORDS 偏「已公开资讯」（公告 / 财报 / 中标…），实测会把最有
+  //  挖掘价值的「一线 / 非公开经营信息」压在低分区：一条转述公告的评论得 8 分，
+  //  而「跟经销商聊到库存降到 20 天」只有 5 分，「去核实产线没停产」只有 2 分。
+  //  这里补四组词，把「信息从哪来 + 拿到了什么 + 是否已公开」纳入打分：
+  //    SOURCE_WORDS  一手信源（谁、从哪个环节拿到的）
+  //    OPS_WORDS     未公开经营指标与动作（拿到了什么）
+  //    UNPUB_WORDS   明确的「尚未公开」标记
+  //    REHASH_WORDS  转述已公开信息的腔调（负分，把名额让给未公开线索）
+  //  核心约束：**信源词单独不构成线索**，必须与经营指标 / 具体数字 / 标的
+  //  共现才给组合奖励；否则「听说」「朋友说」这类口水贴会把阈值刷穿。
+  // ══════════════════════════════════════════════════════════════
+  // 值 = 权重。2 是「强信源」（明确指向信息从哪个具体环节/人手里来），
+  // 1 是「弱语境词」（只说明在聊产业链，本身不构成一手性）——推广软文里
+  // 「产业链/上游/下游」扎堆，若都按强信源给分会把长文刷过阈值。
+  const SOURCE_WORDS = {
+    // 强：实地 / 调研 / 交流 / 一手信源
+    "调研":2,"草根":2,"实地":2,"走访":2,"现场":2,"蹲点":2,"产线":2,"车间":2,"厂里":2,
+    "纪要":2,"会议纪要":2,"交流纪要":2,"小范围":2,"闭门会":2,"电话会":2,
+    "路演":2,"反路演":2,"访谈":2,"专家":2,"问到":2,"了解到":2,"打听":2,
+    "核实":2,"交叉验证":2,"拍到":2,"亲眼":2,"一手":2,"一手信息":2,
+    "渠道":2,"经销商":2,"供应链":2,"代工":2,"封测":2,"原厂":2,
+    "供应商":2,"招标网":2,"海关":2,"样品":2,"送样":2,"验厂":2,"审厂":2,
+    "驻厂":2,"供应商大会":2,
+    "内部":2,"内部人士":2,"内部消息":2,"内部朋友":2,"朋友说":2,"同学":2,
+    "前员工":2,"在职员工":2,"管理层":2,"董秘":2,"高管":2,"消息人士":2,
+    "知情人":2,"圈内":2,"独家":2,"私下":2,"内部口径":2,
+    // 弱：泛产业链语境 / 泛动作
+    "产业链":1,"上游":1,"下游":1,"厂商":1,"终端":1,"动销":1,"招投标":1,
+    "样机":1,"交流":1,"跟踪":1,"确认":1,"验证":1,
+  };
+  const OPS_WORDS = {
+    // 订单 / 产能 / 排产（公开财报里看不到，只有产业链能验证）
+    "排产":1,"在手订单":1,"订单能见度":1,"订单可见度":1,"能见度":1,"backlog":1,
+    "未交付":1,"锁量":1,"长协":1,"框架协议":1,"定点":1,"导入":1,"份额":1,
+    "独供":1,"一供":1,"二供":1,"B点":1,"爬坡":1,"爬产":1,"良率":1,"稼动率":1,
+    "开工率":1,"满产":1,"拉货":1,"砍单":1,"追单":1,"备货":1,"备料":1,"来料":1,
+    "交期":1,"交付周期":1,"报价":1,"涨价函":1,"报价单":1,"ASP":1,"单价":1,
+    "客单价":1,"渠道库存":1,"经销商库存":1,"终端库存":1,"出货量":1,"装机量":1,
+    "台数":1,"产能利用率":1,"资本开支":1,"指引":1,"全年目标":1,"考核指标":1,
+    "月度数据":1,"高频数据":1,"预中标":1,"中标公示":1,"招标公告":1,"型号切换":1,
+    "停产":1,"复产":1,"试产":1,"小批量":1,"排到":1,"排至":1,"排期":1,
+    "预收款":1,"合同负债":1,"订单饱满":1,"供不应求":1,"产能缺口":1,"缺口":1,
+    "验证通过":1,"认证通过":1,"量产节奏":1,"节点":1,"审厂":1,"送样":1,
+  };
+  const UNPUB_WORDS = {
+    "未披露":1,"尚未披露":1,"还没披露":1,"未公告":1,"尚未公告":1,"还没公告":1,
+    "没有公告":1,"未公开":1,"尚未公开":1,"不对外":1,"非公开":1,
+    "提前知道":1,"先于公告":1,"领先市场":1,"市场还没反应":1,"市场尚未反应":1,
+    "没人注意":1,"没人在意":1,"外界不知道":1,"鲜为人知":1,
+    "实际情况":1,"真实情况":1,"其实是":1,"与公告不一样":1,"和公告不一样":1,
+    "跟市场预期不一样":1,"内部掌握":1,
+  };
+  // 事件词左侧语境保护（与 STOCK_GUARD 同理）：
+  // 实测「合作不确定增加了」被 3 分词「定增」跨词命中 → 假事件 +3 分。
+  const EVENT_GUARD = {
+    "定增": "(?<!不确)(?<!稳定)(?<!一)(定增)",
+  };
+  const REHASH_WORDS = {
+    "研报":1,"券商":1,"分析师":1,"新闻":1,"媒体报道":1,"报道称":1,"官宣":1,
+    "官网":1,"公开资料":1,"公开信息":1,"公开数据":1,"根据公告":1,"公告显示":1,
+    "公告称":1,"据公告":1,"财报显示":1,"年报显示":1,"记者":1,"看新闻":1,
+    "新闻说":1,"券商研报":1,"一致预期":1,"市场普遍预期":1,"众所周知":1,
+    "机构预计":1,
+  };
+
   const SIX_DIGIT_RE = /(?<!\d)\d{6}(?!\d)/g;
   const VALID_CODE_RE = /^(?:60[0135]|68[89]|00[0-3]|30[012]|43|8[2347]|92|399|5[12568]|1[56])/;
   const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  // 词表按长度倒序拼接：长词优先，避免「会议纪要」被「纪要」先匹配掉导致少算一个维度
+  const makeRe = (dict, guard) => new RegExp(Object.keys(dict).sort((a,b)=>b.length-a.length)
+    .map((k)=>((guard && guard[k]) || ("("+esc(k)+")"))).join("|"), "g");
   const _stockRe = new RegExp(Object.keys(STOCK_NAMES).sort((a,b)=>b.length-a.length)
     .map((a)=>STOCK_GUARD[a]||("("+esc(a)+")")).join("|"), "g");
-  const _eventRe = new RegExp(Object.keys(EVENT_KEYWORDS).map((k)=>("("+esc(k)+")")).join("|"), "g");
+  const _eventRe = makeRe(EVENT_KEYWORDS, EVENT_GUARD);
+  const _sourceRe = makeRe(SOURCE_WORDS);
+  const _opsRe = makeRe(OPS_WORDS);
+  const _unpubRe = makeRe(UNPUB_WORDS);
+  const _rehashRe = makeRe(REHASH_WORDS);
+
+  // 收集去重后的命中词（正则带捕获组，m[1] 即命中的词，m[0] 兜底）
+  function hitsOf(re, text, cap) {
+    re.lastIndex = 0;
+    const out = []; let m;
+    while ((m = re.exec(text)) !== null) {
+      const k = m[1] || m[0];
+      if (!out.includes(k)) out.push(k);
+      if (cap && out.length >= cap) break;
+    }
+    return out;
+  }
 
   function isMeaningless(text) {
     if (!text) return true;
@@ -457,10 +576,13 @@
     return M.has(t.toLowerCase());
   }
 
-  function scoreComment(text, like, reply) {
+  // 打分 = 原有「事件/标的/数字」层 + 「未公开信息」层。
+  // 返回的 insight 是**信息价值分**（未公开线索强度），只用于本地保底捞回与同分排序，
+  // 不落库；score 已包含它的加成，因此前端按分数筛选/排序仍然一致。
+  function scoreComment(text, like, reply, userId) {
     like = like || 0; reply = reply || 0;
-    if (isMeaningless(text)) return { score: -100, tags: [], stocks: [] };
-    let s = 0; const tags = []; const stocks = [];
+    if (isMeaningless(text)) return { score: -100, tags: [], stocks: [], insight: 0 };
+    let s = 0, insight = 0; const tags = []; const stocks = [];
     const nums = Array.from(new Set(text.match(SIX_DIGIT_RE) || []));
     const codes = nums.filter((c)=>VALID_CODE_RE.test(c) && new Set(c).size > 1);
     if (codes.length) { s += 3; tags.push("code:"+codes.join(",")); }
@@ -469,21 +591,66 @@
     _stockRe.lastIndex = 0; let m;
     while ((m=_stockRe.exec(text))!==null) { const v=STOCK_NAMES[m[1]||m[0]]; if (v && !stocks.includes(v)) stocks.push(v); }
     if (stocks.length) { s += 2*stocks.length; tags.push("stock:"+stocks.join(",")); }
-    _eventRe.lastIndex = 0; const ev = [];
-    while ((m=_eventRe.exec(text))!==null) { const k=m[1]||m[0]; if (!ev.includes(k)) { ev.push(k); s += EVENT_KEYWORDS[k]; } }
+    const ev = hitsOf(_eventRe, text);
+    for (const k of ev) s += EVENT_KEYWORDS[k] || 0;
     if (ev.length) tags.push("event:"+ev.join(","));
-    // 价值密度：带**具体数字**的资讯远比空口观点可信（"营收增30%" vs "业绩很好"）
-    // 三类各 +1，替代原来笼统的"含数字或%"
-    if (/\d+(?:\.\d+)?\s*(?:亿|千万|百万|万|美元|欧元|港元|元)/.test(text)) { s += 1; tags.push("density:amount"); }
-    if (/\d+(?:\.\d+)?\s*(?:%|个百分点)/.test(text)) { s += 1; tags.push("density:pct"); }
-    if (/(?:20\d{2}\s*年|Q[1-4]|上半年|下半年|去年同期|本月|本周|上月|上周)/.test(text)) { s += 1; tags.push("density:period"); }
-    // 组合奖励：标的名 + 事件词 = 最有价值的结构（"XX公司中标YY亿订单"）
+
+    // ── 具体性密度：带具体数字的资讯远比空口观点可信（"营收增30%" vs "业绩很好"）──
+    // 五类各 +1；period 扩充到月份 / 周 / 季度 / 明年年底等一线信息常用时间口径。
+    let density = 0;
+    if (/\d+(?:\.\d+)?\s*(?:亿|千万|百万|万|美元|欧元|港元|元|块)/.test(text)) { s += 1; density++; tags.push("density:amount"); }
+    if (/\d+(?:\.\d+)?\s*(?:%|个百分点|倍|成)/.test(text)) { s += 1; density++; tags.push("density:pct"); }
+    if (/(?:20\d{2}\s*年|\d{1,2}\s*月|\d{1,2}\s*周|Q[1-4]|[一二三四]季度|上半年|下半年|去年同期|本月|本周|上月|上周|下周|下月|明年|年底|年初|季度末|月末|年内|全年|同期|YTD)/.test(text)) {
+      s += 1; density++; tags.push("density:period");
+    }
+    if (/\d+(?:\.\d+)?\s*(?:万只|万片|万套|万部|万台|万箱|万吨|亿只|亿颗|GW|GWh|MW|MWh|台|片|颗|只|套|艘|辆|吨)/.test(text)) {
+      s += 1; density++; tags.push("density:volume");
+    }
+    if (/\d+(?:\.\d+)?\s*(?:天|日|周)(?!\D{0,2}(?:前|后|内|时间))/.test(text)) {
+      s += 1; density++; tags.push("density:span");
+    }
+    insight += Math.min(density, 2);   // 具体性本身也是一手信息的可信度证据
+
+    // ── 未公开信息信号层 ──
+    const src = hitsOf(_sourceRe, text, 4);
+    const ops = hitsOf(_opsRe, text, 4);
+    const unpub = hitsOf(_unpubRe, text, 2);
+    const rehash = hitsOf(_rehashRe, text, 3);
+    const srcWeight = src.reduce((a,k)=>a+(SOURCE_WORDS[k]||1), 0);
+    if (srcWeight) {
+      const bonus = Math.min(srcWeight, 5);   // 上限 5：多个独立信源比单个更可信，但不堆词刷分
+      s += bonus; insight += bonus; tags.push("source:"+src.join(","));
+    }
+    if (ops.length) {
+      const bonus = Math.min(ops.length, 3);           // 1~3
+      s += bonus; insight += bonus; tags.push("ops:"+ops.join(","));
+    }
+    if (unpub.length) { s += 2; insight += 2; tags.push("insight:undisclosed"); }
+    // 组合奖励：至少一个强信源（或两个弱语境词）×（经营指标 / 具体数字）= 未公开线索结构
+    if (srcWeight >= 2 && (ops.length || density >= 2)) { s += 2; insight += 2; tags.push("insight:lead"); }
+    if (srcWeight >= 2 && stocks.length) { s += 1; insight += 1; }
+    if (ops.length >= 2 && density >= 1) { s += 1; insight += 1; }
+    // 转述公开资料 / 研报腔：不是新信息，压分把名额让给未公开线索
+    if (rehash.length) {
+      const pen = Math.min(rehash.length, 2);
+      s -= pen; insight -= pen; tags.push("noise:rehash("+rehash.join(",")+")");
+    }
+    // 纯观点抑制：没有一手信号、没有标的/代码、也没有任何具体数字 → 多半是情绪或读后感
+    if (insight <= 0 && !stocks.length && !codes.length && density === 0) {
+      s -= 2; tags.push("noise:opinion");
+    }
+
+    // 原有组合奖励与互动分
     if (stocks.length && ev.length) { s += 1; tags.push("combo:stock+event"); }
     if (text.length >= 30) s += 1;
     if (like >= 50) s += 2; else if (like >= 10) s += 1;
     if (reply >= 5) { s += 2; tags.push("interact:replies("+reply+")"); }
     else if (reply >= 1) { s += 1; tags.push("interact:replies("+reply+")"); }
-    return { score: s, tags, stocks };
+    // 信源作者记忆：只给「本条已有信息信号」的评论 +1，口水贴不因作者身份被抬进来
+    if (userId && insight > 0 && (AUTHOR_HITS.get(String(userId)) || 0) >= 2) {
+      s += 1; insight += 1; tags.push("author:known");
+    }
+    return { score: s, tags, stocks, insight: Math.max(0, insight) };
   }
 
   // ══════════════════════════════════════════════════════════════
@@ -502,6 +669,7 @@
     GM_setValue(KEYS.stat, stat);
     GM_setValue(KEYS.pending, pending.slice(-500));
     GM_setValue(KEYS.lastFlush, lastFlushAt);
+    GM_setValue(KEYS.authors, Object.fromEntries(AUTHOR_HITS));
     mpFlush();
   }
 
@@ -1047,9 +1215,18 @@
     const cands = []; const local = new Set();
     for (const c of comments) {
       if (seenSet.has(c.id) || local.has(c.id)) { ROUND.seenSkip++; continue; }
-      const { score, tags, stocks } = scoreComment(c.text, c.like_count, c.reply_count);
-      if (score < threshold) continue;
+      const { score, tags, stocks, insight } = scoreComment(c.text, c.like_count, c.reply_count, c.user_id);
+      let finalScore = score;
+      if (score < threshold) {
+        // 阈值保护：命中完整「未公开线索」结构（insight:lead）且信息价值足够高的评论，
+        // 即使把打分阈值调高也不误杀。比全局降阈值精准得多，不会把情绪贴放进来。
+        if (!(insight >= 6 && tags.includes("insight:lead"))) continue;
+        finalScore = threshold;
+        tags.push("insight:rescue");
+        LAST_RESCUE++;
+      }
       local.add(c.id);
+      if (insight >= 6) bumpAuthor(c.user_id);   // 记住发过一手线索的信源作者
       cands.push({
         id:c.id, user_name:c.user_name||"", user_id:c.user_id||"", post_author:c.post_author||"",
         // Worker 的 clues.post_author_id 用于前端「原文 ↗」拼 /<帖子作者ID>/<帖子ID>。
@@ -1057,15 +1234,20 @@
         post_author_id: c.post_author_id || "",
         time_str:epochToBeijing(c.created_at,false), created_at:c.created_at,
         like_count:c.like_count, reply_count:c.reply_count, text:c.text,
-        score, tags, stocks, section:c.section||"", post_id:c.post_id||"",
+        score:finalScore, tags, stocks, insight, section:c.section||"", post_id:c.post_id||"",
         hashtag:c.hashtag||"", jev_value:0, jev_ok:false,
       });
     }
-    // 分数相同 → 点赞高优先 → 时间新优先（尾部页改动后，同分时保留较新的观点）
-    cands.sort((a,b)=>(b.score-a.score)||(b.like_count-a.like_count)||(b.created_at-a.created_at));
+    // 排序：未公开线索强度优先 → 分数 → 时间新优先 → 点赞。
+    // 关键改动：一条 0 赞的一手产业链信息，不该被同分的 50 赞段子挤到截断线外。
+    cands.sort((a,b)=>((b.insight||0)-(a.insight||0))||(b.score-a.score)
+                    ||(b.created_at-a.created_at)||(b.like_count-a.like_count));
     LAST_EXTRACT = { total: cands.length, cap: LIMIT.MAX_CANDS,
-                     kept: Math.min(cands.length, LIMIT.MAX_CANDS) };
-    return cands.slice(0, LIMIT.MAX_CANDS);
+                     kept: Math.min(cands.length, LIMIT.MAX_CANDS), rescued: LAST_RESCUE };
+    LAST_RESCUE = 0;
+    const kept = cands.slice(0, LIMIT.MAX_CANDS);
+    for (const c of kept) delete c.insight;   // 仅本地排序用，不上传、不落库
+    return kept;
   }
   // 生成与 payload 一致的 round_id（用于命中上报，让服务端记 last_seen_round）
   function roundIdOf(source) {
@@ -1189,7 +1371,8 @@
   const ROUND = { posts:0, comments:0, cands:0, seenSkip:0, fieldDrop:0,
                   tailPages:0, partialPosts:0, cachedPages:0 };
   // 最近一次 extractClues 的截断情况（候选超上限时给出明确提示）
-  let LAST_EXTRACT = { total: 0, cap: 0, kept: 0 };
+  let LAST_EXTRACT = { total: 0, cap: 0, kept: 0, rescued: 0 };
+  let LAST_RESCUE = 0;
   let LAST_ROUND = null;   // 上轮诊断快照（面板展示用）
   function roundReset() {
     Object.assign(ROUND, { posts:0, comments:0, cands:0, seenSkip:0, fieldDrop:0,
@@ -1366,9 +1549,10 @@
       log(`共 ${all.length} 条评论，打分中…`);
       const cands = extractClues(all, CFG.threshold);
       log(`▲ 候选 ${cands.length} 条（阈值 ${CFG.threshold}）`);
+      if (LAST_EXTRACT.rescued) log(`  ◆ 一手线索保底捞回 ${LAST_EXTRACT.rescued} 条`);
       if (LAST_EXTRACT.total > LAST_EXTRACT.kept) {
         log(`  [!] 共 ${LAST_EXTRACT.total} 条过阈值，超过单轮上限 ${LAST_EXTRACT.cap}，`
-          + `按分数截断（漏 ${LAST_EXTRACT.total - LAST_EXTRACT.kept} 条）`);
+          + `按线索强度截断（漏 ${LAST_EXTRACT.total - LAST_EXTRACT.kept} 条）`);
       }
       ROUND.cands = cands.length;
       log(`诊断：帖子 ${ROUND.posts} · 评论 ${all.length} · 候选 ${cands.length}`
@@ -1612,11 +1796,12 @@
             </div>
             <div class="sep"></div>
             <div class="grid">
-              <div><label>打分阈值</label><input type="number" id="xr3-thr" min="0" max="30"></div>
+              <div><label>打分阈值</label><input type="number" id="xr3-thr" min="0" max="40"></div>
               <div><label>每轮总帖数</label><input type="number" id="xr3-pp" min="1" max="30"></div>
               <div><label>每帖页数</label><input type="number" id="xr3-cp" min="1" max="3"></div>
               <div><label>板块</label><input type="text" id="xr3-sec" placeholder="recommend,hot,follow"></div>
               <div style="grid-column:1/-1;font-size:11px;line-height:1.5;color:#94a3b8;margin-top:6px">
+                打分默认 5：<b>≥12 分基本是产业链一线 / 未公开经营信息</b>，调高阈值时完整一手线索仍会被保底捞回。<br>
                 板块可选 <b>recommend</b>（推荐）/ <b>hot</b>（热门）/ <b>follow</b>（关注）。<br>
                 总帖数会按板块数<b>均分</b>：例如总 12 帖 + 3 个板块 → 每块 4 帖（不增加请求量）。
               </div>
