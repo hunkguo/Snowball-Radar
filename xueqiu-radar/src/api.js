@@ -28,13 +28,14 @@ export async function fetchRounds() {
   return data.rounds || [];
 }
 
-// 拉取一页线索（分页 + 服务端筛选 + 排序）
-// params: { stock, q, min, order, sort, section, limit, offset }
+// 拉取一批线索（滚动加载：offset/limit 追加 + 服务端筛选 + 排序）
+// params: { stock, q, min, order, sort, section, favorite, limit, offset }
 //   sort: "ts"(默认，按时间) | "jev"(按 Jev 价值分降序)
 //   section: ""(全部) | "recommend"(推荐) | "hot"(热门) | "follow"(关注) | "topic"(热点话题)
-//   unread:  true = 只看未读（服务端按 reads 表过滤，跨设备同步）
-//   favorite:true = 只看收藏（服务端按 favorites 表过滤；收藏模式下自动忽略 unread）
-// 返回: { clues, total, read_total, fav_total, has_more, limit, offset }
+//   favorite:true = 只看收藏（服务端按 favorites 表过滤）
+// 注意：这里**不传 unread**。滚动加载需要稳定的 offset，若服务端按已读过滤，
+// 用户边读边标记会让数据集缩小、offset 错位漏条。已读改由前端本地过滤显示。
+// 返回: { clues, total, unread_total, read_total, fav_total, has_more, limit, offset }
 export async function fetchCluesPage(params = {}) {
   const p = new URLSearchParams();
   if (params.stock) p.set("stock", params.stock);
@@ -43,7 +44,6 @@ export async function fetchCluesPage(params = {}) {
   if (params.order) p.set("order", params.order);
   if (params.sort) p.set("sort", params.sort);
   if (params.section) p.set("section", params.section);
-  if (params.unread && !params.favorite) p.set("unread", "1");
   if (params.favorite) p.set("favorite", "1");
   if (params.round) p.set("round", params.round);
   if (params.limit != null) p.set("limit", String(params.limit));
@@ -52,6 +52,7 @@ export async function fetchCluesPage(params = {}) {
   return {
     clues: data.clues || [],
     total: data.total || 0,
+    unread_total: data.unread_total || 0,
     read_total: data.read_total || 0,
     fav_total: data.fav_total || 0,
     has_more: !!data.has_more,

@@ -397,16 +397,24 @@ async function handleClues(env, url) {
   const round = url.searchParams.get("round") || "";
   const { clause, binds } = buildWhere({ stock, q, minScore, round, section, unread, favorite });
 
-  // 一次往返拿齐 3 个计数（原来分 4 条 SQL：clues COUNT、reads COUNT、
-  // favorites COUNT、clues SELECT）。D1 每次往返都是一次网络调用，合并后省一半。
+  // 未读数按「忽略 unread/favorite 的基础筛选」统计，前端滚动加载时用它常驻显示
+  // 「共 N 条 / 未读 M 条」——与 hideRead 开关无关，口径稳定。
+  const base = buildWhere({ stock, q, minScore, round, section });
+  const unreadClause = base.clause
+    ? base.clause + " AND NOT EXISTS (SELECT 1 FROM reads ur WHERE ur.clue_id = clues.clue_id)"
+    : "WHERE NOT EXISTS (SELECT 1 FROM reads ur WHERE ur.clue_id = clues.clue_id)";
+
+  // 一次往返拿齐 4 个计数（clues COUNT、未读 COUNT、reads COUNT、favorites COUNT）。
   const { results: cnt } = await env.DB.prepare(
     `SELECT
        (SELECT COUNT(*) FROM clues ${clause}) AS total,
+       (SELECT COUNT(*) FROM clues ${unreadClause}) AS unread_total,
        (SELECT COUNT(*) FROM reads) AS read_total,
        (SELECT COUNT(*) FROM favorites) AS fav_total`
-  ).bind(...binds).all();
+  ).bind(...binds, ...base.binds).all();
   const c0 = (cnt && cnt[0]) || {};
   const total = c0.total || 0;
+  const unreadTotal = c0.unread_total || 0;
   const readTotal = c0.read_total || 0;
   const favTotal = c0.fav_total || 0;
 
@@ -430,6 +438,7 @@ async function handleClues(env, url) {
   return json({
     clues,
     total,
+    unread_total: unreadTotal,
     read_total: readTotal,
     fav_total: favTotal,
     limit,
