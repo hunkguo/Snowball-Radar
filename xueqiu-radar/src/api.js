@@ -55,6 +55,7 @@ export async function fetchCluesPage(params = {}) {
     unread_total: data.unread_total || 0,
     read_total: data.read_total || 0,
     fav_total: data.fav_total || 0,
+    last_update: data.last_update || 0,
     has_more: !!data.has_more,
     limit: data.limit || 50,
     offset: data.offset || 0,

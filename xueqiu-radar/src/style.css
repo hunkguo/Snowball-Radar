@@ -60,6 +60,7 @@ a { color: var(--accent); text-decoration: none; }
 }
 .topbar h1 { font-size: calc(18px * var(--fs)); margin: 0; font-weight: 600; }
 .topbar .sub { color: var(--muted); font-size: calc(12px * var(--fs)); }
+.topbar .sub .last-update { cursor: help; }
 .topbar-actions { display: flex; gap: 8px; }
 
 button {

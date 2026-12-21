@@ -404,19 +404,24 @@ async function handleClues(env, url) {
     ? base.clause + " AND NOT EXISTS (SELECT 1 FROM reads ur WHERE ur.clue_id = clues.clue_id)"
     : "WHERE NOT EXISTS (SELECT 1 FROM reads ur WHERE ur.clue_id = clues.clue_id)";
 
-  // 一次往返拿齐 4 个计数（clues COUNT、未读 COUNT、reads COUNT、favorites COUNT）。
+  // 一次往返拿齐 4 个计数 + 最后入库时间。last_update 取全库最新 ingested_at，
+  // 不受筛选影响（用户要看的是「采集器多久没送数据了」，不是某条筛选结果的时间）。
+  // 老数据 ingested_at=0 时回退 ts*1000（秒→毫秒），与 cleanup 同一把尺子。
   const { results: cnt } = await env.DB.prepare(
     `SELECT
        (SELECT COUNT(*) FROM clues ${clause}) AS total,
        (SELECT COUNT(*) FROM clues ${unreadClause}) AS unread_total,
        (SELECT COUNT(*) FROM reads) AS read_total,
-       (SELECT COUNT(*) FROM favorites) AS fav_total`
+       (SELECT COUNT(*) FROM favorites) AS fav_total,
+       (SELECT MAX(CASE WHEN ingested_at > 0 THEN ingested_at
+                        WHEN ts > 0 THEN ts * 1000 ELSE 0 END) FROM clues) AS last_update`
   ).bind(...binds, ...base.binds).all();
   const c0 = (cnt && cnt[0]) || {};
   const total = c0.total || 0;
   const unreadTotal = c0.unread_total || 0;
   const readTotal = c0.read_total || 0;
   const favTotal = c0.fav_total || 0;
+  const lastUpdate = c0.last_update || 0;
 
   // 排序：默认按时间(ts)；sort=jev 时按 Jev 价值分降序（价值优先浏览）
   const orderBy = sort === "jev"
@@ -441,6 +446,7 @@ async function handleClues(env, url) {
     unread_total: unreadTotal,
     read_total: readTotal,
     fav_total: favTotal,
+    last_update: lastUpdate,
     limit,
     offset,
     has_more: offset + limit < total,

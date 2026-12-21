@@ -10,6 +10,31 @@ const clues = ref([]);
 const loading = ref(false);
 const error = ref("");
 
+// ── 最后更新时间：采集器多久没送数据了 ──────────────────────
+// last_update 来自 /api/clues 的 MAX(ingested_at)（毫秒），取全库最新，不受筛选影响。
+// 每分钟走一次时钟，让"X 分钟前"自己走动；不用重新拉接口。
+const lastUpdate = ref(0);
+const nowTick = ref(Date.now());
+let clockTimer = null;
+const lastUpdateText = computed(() => {
+  const t = lastUpdate.value;
+  if (!t) return "更新时间未知";
+  const min = Math.floor(Math.max(0, nowTick.value - t) / 60000);
+  if (min < 1) return "刚刚更新";
+  if (min < 60) return `${min} 分钟前更新`;
+  const hr = Math.floor(min / 60);
+  if (hr < 24) return `${hr} 小时前更新`;
+  return `${Math.floor(hr / 24)} 天前更新`;
+});
+const lastUpdateTip = computed(() => {
+  const t = lastUpdate.value;
+  if (!t) return "服务端尚无入库时间";
+  const d = new Date(t);
+  const p = (n) => String(n).padStart(2, "0");
+  const exact = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  return `最后入库：${exact}\n采集脚本约每 2.5–4 小时一轮，23:00–07:00 静默；实际时间取决于浏览器是否开着。`;
+});
+
 // ── 已读进度（跨设备：状态存服务端 D1，按 clue_id 共享）──────────
 // 两个开关是「本机阅读偏好」，存 localStorage；已读本身不存本地。
 const PREFS_KEY = "xr3_read_prefs";
@@ -195,6 +220,7 @@ onMounted(async () => {
   applyTheme();      // 应用主题偏好（auto 按系统解析；index.html 已预设防闪烁）
   applyFontScale();  // 应用字号倍率（index.html 已预设防闪烁）
   setupRestTimer();  // 启动 20 分钟休息提醒
+  clockTimer = setInterval(() => { nowTick.value = Date.now(); }, 60000); // 让"X 分钟前"走动
   readUrlState();
   await loadPage(true);
   window.addEventListener("scroll", onScroll, { passive: true });
@@ -207,6 +233,7 @@ onUnmounted(() => {
   window.removeEventListener("popstate", onPopState);
   clearTimeout(searchTimer);
   if (restTimer) { clearInterval(restTimer); restTimer = null; }
+  if (clockTimer) { clearInterval(clockTimer); clockTimer = null; }
   if (darkMQ) {
     if (darkMQ.removeEventListener) darkMQ.removeEventListener("change", onSystemThemeChange);
     else if (darkMQ.removeListener) darkMQ.removeListener(onSystemThemeChange);
@@ -296,6 +323,7 @@ function applyPage(pg) {
   // 用 ?? 而非 ||：清空已读/收藏后服务端返回 0，旧写法会把 0 当 falsy 而保留旧计数
   readTotal.value = pg.read_total ?? readTotal.value;
   favTotal.value = pg.fav_total ?? favTotal.value;
+  lastUpdate.value = pg.last_update ?? lastUpdate.value;
   hasMore.value = !!pg.has_more;
 }
 
@@ -702,7 +730,7 @@ function origUrl(c) {
     <div class="topbar">
       <div>
         <h1>股票线索雷达</h1>
-        <div class="sub" v-if="total">近 10 天共 {{ total }} 条</div>
+        <div class="sub" v-if="total">近 10 天共 {{ total }} 条<span v-if="lastUpdate" class="last-update" :title="lastUpdateTip"> · {{ lastUpdateText }}</span></div>
       </div>
       <div class="topbar-actions">
         <button
