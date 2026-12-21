@@ -731,7 +731,7 @@ function origUrl(c) {
     <div class="topbar">
       <div>
         <h1>股票线索雷达</h1>
-        <div class="sub" v-if="total">近 10 天共 {{ total }} 条<span v-if="lastUpdate" class="last-update" :title="lastUpdateTip"> · {{ lastUpdateText }}</span></div>
+        <div class="sub" v-if="total">未读 {{ unreadTotal }} 条<span v-if="lastUpdate" class="last-update" :title="lastUpdateTip"> · {{ lastUpdateText }}</span></div>
       </div>
       <div class="topbar-actions">
         <button
