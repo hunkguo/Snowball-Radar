@@ -22,9 +22,8 @@ const autoMark = ref(savedPrefs.autoMark !== false);   // 默认滚动自动已�
 const readTotal = ref(0);                              // 服务端已读总数
 const favTotal = ref(0);                               // 服务端收藏总数
 const favOnly = ref(false);                            // 只看收藏（收藏模式下已读也照常显示）
-const showFilters = ref(false);                        // 头部高级筛选面板：默认收起
+const showOptions = ref(false);                        // 头部「选项」：工具栏 + 高级筛选统一开关，默认收起
 const showMoreActions = ref(false);                    // 底部统计/清除面板：默认收起
-const showToolbar = ref(false);                        // 头部工具栏（排序/主题/字号）：默认收起
 const CLEAR_DAYS = [1, 3, 5, 7];
 const clearDays = ref(CLEAR_DAYS.includes(savedPrefs.clearDays) ? savedPrefs.clearDays : 3); // 清除范围（近 N 天资讯）
 
@@ -714,11 +713,11 @@ function origUrl(c) {
       <div class="topbar-actions">
         <button
           class="panel-toggle"
-          :class="{ on: showToolbar }"
-          @click="showToolbar = !showToolbar"
-          :title="showToolbar ? '收起排序 / 主题 / 字号工具' : '展开排序 / 主题 / 字号工具'"
-        >{{ showToolbar ? "收起工具 ▲" : "工具 ▼" }}</button>
-        <template v-if="showToolbar">
+          :class="{ on: showOptions, dirty: hasAdvancedFilter }"
+          @click="showOptions = !showOptions"
+          :title="showOptions ? '收起排序 / 主题 / 字号 / 筛选' : '展开排序 / 主题 / 字号 / 筛选'"
+        >{{ showOptions ? "收起选项 ▲" : "选项 ▼" }}<span v-if="hasAdvancedFilter" class="dirty-dot"></span></button>
+        <template v-if="showOptions">
           <button @click="sort = (sort === 'jev' ? 'ts' : 'jev'); onFilterChange()">
             {{ sort === "jev" ? "按时间 ↓" : "按价值 ↓" }}
           </button>
@@ -758,30 +757,22 @@ function origUrl(c) {
       >{{ t.label }}</button>
     </div>
 
-    <!-- 高级筛选：默认收起，点「筛选」展开；有筛选生效时按钮高亮提示 -->
-    <div class="filters">
+    <!-- 高级筛选：与顶部工具栏共用「选项」开关，展开时一起出现 -->
+    <div class="filters" v-if="showOptions">
+      <input v-model="search" @input="onFilterInput" placeholder="搜索正文 / 作者" />
+      <input v-model="stockFilter" @input="onFilterInput" placeholder="按标的筛选（如 澜起科技）" />
+      <select v-model.number="minScore" @change="onFilterChange">
+        <option :value="0">分数 ≥ 0</option>
+        <option :value="7">分数 ≥ 7</option>
+        <option :value="12">分数 ≥ 12</option>
+        <option :value="15">分数 ≥ 15</option>
+      </select>
       <button
-        class="panel-toggle"
-        :class="{ on: showFilters, dirty: hasAdvancedFilter }"
-        @click="showFilters = !showFilters"
-        :title="showFilters ? '收起搜索 / 标的 / 分数 / 收藏筛选' : '展开搜索 / 标的 / 分数 / 收藏筛选'"
-      >{{ showFilters ? "收起筛选 ▲" : "筛选 ▼" }}<span v-if="hasAdvancedFilter" class="dirty-dot"></span></button>
-      <template v-if="showFilters">
-        <input v-model="search" @input="onFilterInput" placeholder="搜索正文 / 作者" />
-        <input v-model="stockFilter" @input="onFilterInput" placeholder="按标的筛选（如 澜起科技）" />
-        <select v-model.number="minScore" @change="onFilterChange">
-          <option :value="0">分数 ≥ 0</option>
-          <option :value="7">分数 ≥ 7</option>
-          <option :value="12">分数 ≥ 12</option>
-          <option :value="15">分数 ≥ 15</option>
-        </select>
-        <button
-          class="fav-filter"
-          :class="{ active: favOnly }"
-          @click="favOnly = !favOnly; onFilterChange()"
-          :title="favOnly ? '当前只看收藏（已读的收藏也会显示），点击取消' : '只看收藏的资讯，不受已读/隐藏已读影响'"
-        >★ 只看收藏</button>
-      </template>
+        class="fav-filter"
+        :class="{ active: favOnly }"
+        @click="favOnly = !favOnly; onFilterChange()"
+        :title="favOnly ? '当前只看收藏（已读的收藏也会显示），点击取消' : '只看收藏的资讯，不受已读/隐藏已读影响'"
+      >★ 只看收藏</button>
     </div>
 
     <div v-if="loading" class="loading">加载中…</div>
