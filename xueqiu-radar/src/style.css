@@ -642,3 +642,86 @@ input:focus, select:focus { border-color: var(--accent); }
 @media (prefers-reduced-motion: reduce) {
   .rest-banner { animation: none; }
 }
+
+/* ── 手机端：头尾控件分区排列，避免桌面布局被硬挤 ── */
+@media (max-width: 640px) {
+  #app { padding: 12px 10px; }
+
+  /* 头部：标题收一行，操作按钮两行铺满，主题按钮只留图标 */
+  .topbar { gap: 8px; margin-bottom: 10px; }
+  .topbar h1 { font-size: calc(16px * var(--fs)); }
+  .topbar .sub {
+    font-size: calc(11px * var(--fs));
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 100%;
+  }
+  .topbar-actions {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+    width: 100%;
+  }
+  .topbar-actions > button {
+    padding: 6px 4px;
+    font-size: calc(12px * var(--fs));
+  }
+  .theme-label { display: none; }
+  .topbar-actions .font-ctl {
+    grid-column: span 2;
+    width: 100%;
+  }
+  .topbar-actions .font-ctl .font-btn { flex: 1; }
+
+  /* 板块 tab 均分整行 */
+  .section-tabs { width: 100%; }
+  .section-tabs .tab {
+    flex: 1;
+    padding: 6px 4px;
+    font-size: calc(12px * var(--fs));
+  }
+
+  /* 筛选区：两个输入框各占一行，其余均分 */
+  .filters { gap: 6px; margin: 10px 0; }
+  .filters input { flex: 1 1 100%; width: 100%; }
+  .filters select, .filters .fav-filter { flex: 1 1 auto; }
+  .filters .count {
+    flex: 1 1 100%;
+    text-align: center;
+    font-size: calc(11px * var(--fs));
+  }
+
+  /* 分页：缩小按钮与跳页输入，图注单行 */
+  .pager { gap: 6px; margin: 18px 0 4px; }
+  .pg-btn {
+    min-width: 32px;
+    height: 32px;
+    padding: 0 8px;
+    font-size: calc(12px * var(--fs));
+  }
+  .pg-btn.num { min-width: 32px; }
+  .pager .pg-jump { margin-left: 0; }
+  .pager .pg-jump input { width: 48px; height: 32px; }
+  .pg-caption { font-size: calc(11px * var(--fs)); gap: 6px; }
+
+  /* 底部操作区：两列网格，整行按钮跨列，清除组左对齐可换行 */
+  .readbar-bottom {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    padding: 10px 12px;
+    margin: 10px 0 24px;
+  }
+  .readbar-bottom .rchk,
+  .readbar-bottom .rstat { font-size: calc(12px * var(--fs)); }
+  .readbar-bottom .pg-mark { grid-column: 1 / -1; }
+  .readbar-bottom .rclear {
+    grid-column: 1 / -1;
+    margin-left: 0;
+    justify-content: flex-start;
+    flex-wrap: wrap;
+  }
+  .readbar-bottom .rbtn { padding: 5px 8px; font-size: calc(11px * var(--fs)); }
+  .app-version { font-size: calc(10px * var(--fs)); padding-bottom: 24px; }
+}

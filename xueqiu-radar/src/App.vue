@@ -722,7 +722,7 @@ function origUrl(c) {
           class="theme-toggle"
           @click="toggleTheme"
           :title="themeMeta.tip"
-        ><span class="theme-icon">{{ themeMeta.icon }}</span>{{ themeMeta.label }}</button>
+        ><span class="theme-icon">{{ themeMeta.icon }}</span><span class="theme-label">{{ themeMeta.label }}</span></button>
         <span class="font-ctl" title="调整全站字号，偏好存本机；点中间百分比可重置为 100%">
           <button class="font-btn" @click="changeFont(-FONT_STEP)" :disabled="fontAtMin" aria-label="缩小字号">A−</button>
           <button class="font-btn font-val" @click="resetFont" :title="'当前 ' + fontPct + '，点击重置为 100%'">{{ fontPct }}</button>
