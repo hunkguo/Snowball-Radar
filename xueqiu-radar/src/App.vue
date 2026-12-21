@@ -868,7 +868,7 @@ function origUrl(c) {
 
       <!-- 滚动加载状态：总数 / 未读数 / 已加载数；底部哨兵进入视口即加载下一批 -->
       <div class="load-status">
-        <span class="ls-stat">共 <b>{{ total }}</b> 条 · 未读 <b>{{ unreadTotal }}</b> 条 · 已加载 <b>{{ clues.length }}</b> 条</span>
+        <span class="ls-stat">共 <b>{{ total }}</b> 条 · 已加载 <b>{{ clues.length }}</b> 条</span>
         <button v-if="hasMore" class="ls-more" @click="loadMore" :disabled="loadingMore || !!error">
           {{ loadingMore ? "加载中…" : "加载更多 ↓" }}
         </button>

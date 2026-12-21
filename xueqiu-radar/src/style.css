@@ -15,6 +15,8 @@
   --green: #4f8a5c;
   --red: #bb5149;
   --amber: #a9791f;
+  /* 底部悬浮操作条高度：页面留白、右下角导航上移都引用它，避免互相遮挡 */
+  --dock-h: 56px;
 }
 
 /* 深色：系统深色（auto）或用户手动选 dark 时由 JS 写入 data-theme="dark" */
@@ -46,7 +48,7 @@ html, body {
   -webkit-font-smoothing: antialiased;
 }
 
-#app { max-width: 980px; margin: 0 auto; padding: 16px; }
+#app { max-width: 980px; margin: 0 auto; padding: 16px 16px calc(var(--dock-h) + 24px); }
 
 a { color: var(--accent); text-decoration: none; }
 
@@ -272,10 +274,20 @@ input:focus, select:focus { border-color: var(--accent); }
   color: var(--muted);
   border-color: var(--border);
 }
-/* 底部阅读操作条：紧跟分页，读完一页就在这儿标记/恢复 */
+/* 底部阅读操作条：固定悬浮在屏幕底边，滚动时始终可见可点（无限滚动下页面底部够不着） */
 .readbar-bottom {
-  margin: 10px 0 30px;
+  position: fixed;
+  left: 50%;
+  bottom: 0;
+  transform: translateX(-50%);
+  width: min(980px, 100%);
+  z-index: 55;
+  margin: 0;
+  padding: 8px 16px;
   justify-content: center;
+  border-radius: 12px 12px 0 0;
+  border-bottom: none;
+  box-shadow: 0 -4px 18px rgba(0, 0, 0, 0.18);
 }
 .readbar-bottom .pg-mark { color: var(--green); }
 
@@ -535,7 +547,7 @@ input:focus, select:focus { border-color: var(--accent); }
 .float-nav {
   position: fixed;
   right: 22px;
-  bottom: 26px;
+  bottom: calc(var(--dock-h) + 12px);
   z-index: 60;
   display: flex;
   flex-direction: column;
@@ -723,19 +735,18 @@ input:focus, select:focus { border-color: var(--accent); }
   .pager .pg-jump input { width: 48px; height: 32px; }
   .pg-caption { font-size: calc(11px * var(--fs)); gap: 6px; }
 
-  /* 底部操作区：两列网格，整行按钮跨列，清除组左对齐可换行 */
+  /* 悬浮操作条：三列压成两行（3 开关一行 + 全标已读/更多一行），尽量少占屏 */
+  :root { --dock-h: 92px; }
   .readbar-bottom {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 8px;
-    padding: 10px 12px;
-    margin: 10px 0 24px;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px 8px;
+    padding: 8px 10px;
   }
   .readbar-bottom .rchk,
-  .readbar-bottom .rstat { font-size: calc(12px * var(--fs)); }
-  .readbar-bottom .pg-mark,
-  .readbar-bottom .panel-toggle { grid-column: 1 / -1; }
-  .readbar-bottom .panel-toggle { justify-self: start; }
+  .readbar-bottom .rstat { font-size: calc(11px * var(--fs)); }
+  .readbar-bottom .pg-mark { grid-column: span 2; }
+  .readbar-bottom .panel-toggle { justify-self: stretch; text-align: center; }
   .readbar-bottom .rclear {
     grid-column: 1 / -1;
     margin-left: 0;
@@ -743,7 +754,7 @@ input:focus, select:focus { border-color: var(--accent); }
     flex-wrap: wrap;
   }
   .readbar-bottom .rbtn { padding: 5px 8px; font-size: calc(11px * var(--fs)); }
-  .app-version { font-size: calc(10px * var(--fs)); padding-bottom: 24px; }
+  .app-version { font-size: calc(10px * var(--fs)); padding-bottom: 8px; }
 }
 
 /* ── 滚动加载状态条（替代分页按钮）──────────────────────────── */
