@@ -1,0 +1,23 @@
+字体子集化说明
+================
+
+本项目内字体均由开源字体子集化而来（仅保留本站所需字符），按 SIL Open Font License 1.1 分发。
+原始字体可从官方仓库免费获取，字体名称变更仅为区分子集，未修改字体本身的许可声明。
+
+## 思源宋体 / Noto Serif SC
+
+© 2017-2023 Adobe (http://www.adobe.com/).
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1. This Font Software is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the SIL Open Font License for the specific language, permissions and limitations governing your use of this Font Software.
+
+http://scripts.sil.org/OFL
+
+
+## 霞鹜文楷 / LXGW WenKai
+
+Copyright 2021-2026 LXGW (https://github.com/lxgw/LxgwWenKai), with Reserved Font Name '霞鹜', '霞鶩', '落霞孤鹜', '落霞孤鶩' and 'LXGW'.
+Copyright 2020 The Klee Project Authors (https://github.com/fontworks-fonts/Klee)
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1. This license is available with a FAQ at: https://openfontlicense.org
+
+https://openfontlicense.org

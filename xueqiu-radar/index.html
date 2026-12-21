@@ -7,18 +7,26 @@
     <!-- 首屏防闪烁：样式加载前按本地偏好设好主题（默认跟随操作系统）与字号倍率 -->
     <script>
       (function () {
-        var theme = "auto", fs = 1;
+        var theme = "auto", fs = 1, font = "sans";
         try {
           var p = JSON.parse(localStorage.getItem("xr3_read_prefs") || "{}");
           if (p.theme === "eye") p.theme = "light";           // 兼容旧版本偏好
           if (p.theme === "light" || p.theme === "dark" || p.theme === "auto") theme = p.theme;
           var n = Number(p.fontScale);
           if (isFinite(n) && n >= 0.85 && n <= 1.4) fs = Math.round(n * 100) / 100;
+          if (p.fontMode === "serif" || p.fontMode === "wenkai") font = p.fontMode;
         } catch (e) {}
         var systemDark = !!(window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
         var root = document.documentElement;
         root.dataset.theme = theme === "auto" ? (systemDark ? "dark" : "light") : theme;
+        root.dataset.font = font;
         root.style.setProperty("--fs", String(fs));
+        // 首屏即预加载已选中的项目内字体（只加载选中的一款，避免浪费带宽）
+        if (font !== "sans" && document.fonts && window.FontFace) {
+          var face = new FontFace("XR-" + font, 'url(/fonts/xr-' + font + '.woff2) format("woff2")',
+            { weight: "400", display: "swap" });
+          face.load().then(function (loaded) { document.fonts.add(loaded); }).catch(function () {});
+        }
       })();
     </script>
     <!-- Google tag (gtag.js) -->

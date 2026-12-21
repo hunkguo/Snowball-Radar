@@ -5,6 +5,11 @@
   /* 字号倍率：由 JS 按用户偏好写入，所有 font-size 用 calc(Npx * var(--fs)) 统一缩放。
      不用 zoom —— 它会改变 getBoundingClientRect 口径，影响滚动已读的可见面积判断。 */
   --fs: 1;
+  /* 阅读字体：sans=系统黑体（默认），serif=思源宋体，wenkai=霞鹜文楷；
+     字体文件随项目部署，按需加载。字体族里保留系统回退，缺失时自动降级。 */
+  --font-body: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+    "Microsoft YaHei", Roboto, Helvetica, Arial, sans-serif;
+  --lh-body: 1.65;
   --bg: #efe8d9;
   --panel: #faf7ef;
   --panel-2: #f1ebdd;
@@ -34,7 +39,29 @@
   --amber: #fbbf24;
 }
 /* 浅色护眼下正文行距更宽松，深色维持紧凑 */
-:root:not([data-theme="dark"]) .clue .text { line-height: 1.8; }
+:root:not([data-theme="dark"]) { --lh-body: 1.8; }
+
+/* 阅读字体切换：行距与配色联动。
+   宋体/文楷是纸感字体，配更宽行距和更暖的米色；黑体保持原护眼配色。 */
+:root[data-font="serif"] {
+  --font-body: "XR-serif", "Songti SC", "SimSun", Georgia, serif;
+  --lh-body: 1.95;
+}
+:root[data-font="wenkai"] {
+  --font-body: "XR-wenkai", "KaiTi", "STKaiti", serif;
+  --lh-body: 1.9;
+}
+:root[data-font="serif"]:not([data-theme="dark"]) {
+  --bg: #f1e9d6; --panel: #fbf7ec; --panel-2: #f3ecdc;
+  --text: #373126; --muted: #756a54; --accent: #84562a;
+}
+:root[data-font="wenkai"]:not([data-theme="dark"]) {
+  --bg: #f2ecdf; --panel: #fdfaf2; --panel-2: #f6f0e2;
+  --text: #3c3528; --muted: #776c57; --accent: #7d5a31;
+}
+/* 深色下不另行换色，只让纸感字体行距稍宽 */
+:root[data-font="serif"][data-theme="dark"] { --lh-body: 1.85; }
+:root[data-font="wenkai"][data-theme="dark"] { --lh-body: 1.82; }
 
 * { box-sizing: border-box; }
 
@@ -43,8 +70,7 @@ html, body {
   padding: 0;
   background: var(--bg);
   color: var(--text);
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
-    "Microsoft YaHei", Roboto, Helvetica, Arial, sans-serif;
+  font-family: var(--font-body);
   -webkit-font-smoothing: antialiased;
 }
 
@@ -361,7 +387,7 @@ input:focus, select:focus { border-color: var(--accent); }
   border: 1px dashed var(--border);
   cursor: help;
 }
-.clue .text { font-size: calc(15px * var(--fs)); line-height: 1.65; white-space: pre-wrap; word-break: break-word; }
+.clue .text { font-size: calc(15px * var(--fs)); line-height: var(--lh-body); white-space: pre-wrap; word-break: break-word; }
 .clue .meta {
   margin-top: 8px;
   display: flex;
@@ -621,6 +647,15 @@ input:focus, select:focus { border-color: var(--accent); }
 .theme-toggle .theme-icon { margin-right: 4px; }
 
 /* 字号调节：一组紧凑按钮，A− / 当前百分比(点击重置) / A+ */
+/* 阅读字体切换按钮：与主题按钮同款紧凑风格 */
+.font-toggle {
+  padding: 6px 9px;
+  font-size: calc(12px * var(--fs));
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.font-toggle:hover { border-color: var(--accent); color: var(--accent); }
+
 .font-ctl {
   display: inline-flex;
   align-items: stretch;

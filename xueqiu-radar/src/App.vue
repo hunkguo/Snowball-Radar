@@ -142,11 +142,54 @@ function resetFont() {
   savePrefs();
 }
 
+// ── 阅读字体（本机偏好，存 localStorage）────────────────────
+// sans   = 系统黑体（默认，零加载，最中性）
+// serif  = 思源宋体（项目内 woff2，纸感长文阅读，行距更宽）
+// wenkai = 霞鹜文楷（项目内 woff2，手写松弛感）
+// 字体文件随项目部署，不走 CDN；按需加载，加载失败自动回退系统字体。
+const FONT_MODES = ["sans", "serif", "wenkai"];
+const FONT_META = {
+  sans:   { label: "黑体", tip: "当前：系统黑体，点击切换思源宋体" },
+  serif:  { label: "宋体", tip: "当前：思源宋体，点击切换霞鹜文楷" },
+  wenkai: { label: "文楷", tip: "当前：霞鹜文楷，点击切回系统黑体" },
+};
+const fontMode = ref(FONT_MODES.includes(savedPrefs.fontMode) ? savedPrefs.fontMode : "sans");
+const fontMeta = computed(() => FONT_META[fontMode.value]);
+const loadedFonts = new Set(["sans"]);
+function loadFontFace(mode) {
+  if (loadedFonts.has(mode) || typeof document === "undefined") return;
+  const family = "XR-" + mode;
+  // 首屏 index.html 可能已加载过该字体，避免重复注册
+  let registered = false;
+  document.fonts.forEach((f) => { if (f.family === family) registered = true; });
+  if (registered) { loadedFonts.add(mode); return; }
+  const face = new FontFace(family, `url(/fonts/xr-${mode}.woff2) format("woff2")`, {
+    weight: "400", display: "swap",
+  });
+  face.load().then((loaded) => {
+    document.fonts.add(loaded);
+    loadedFonts.add(mode);
+  }).catch(() => {
+    // 加载失败：保留 data-font，字体栈里该族不存在会自动回退系统字体
+    console.warn("[字体] 加载失败，回退系统字体:", mode);
+  });
+}
+function applyFontMode() {
+  if (typeof document !== "undefined") document.documentElement.dataset.font = fontMode.value;
+  if (fontMode.value !== "sans") loadFontFace(fontMode.value);
+}
+function toggleFont() {
+  fontMode.value = FONT_MODES[(FONT_MODES.indexOf(fontMode.value) + 1) % FONT_MODES.length];
+  applyFontMode();
+  savePrefs();
+}
+
 function savePrefs() {
   try {
     localStorage.setItem(PREFS_KEY, JSON.stringify({
       hideRead: hideRead.value, autoMark: autoMark.value, clearDays: clearDays.value,
       theme: theme.value, restReminder: restReminder.value, fontScale: fontScale.value,
+      fontMode: fontMode.value,
     }));
   } catch { /* 隐私模式下忽略 */ }
 }
@@ -219,6 +262,7 @@ function onPopState() {
 onMounted(async () => {
   applyTheme();      // 应用主题偏好（auto 按系统解析；index.html 已预设防闪烁）
   applyFontScale();  // 应用字号倍率（index.html 已预设防闪烁）
+  applyFontMode();   // 应用阅读字体偏好（按需要加载项目内字体）
   setupRestTimer();  // 启动 20 分钟休息提醒
   clockTimer = setInterval(() => { nowTick.value = Date.now(); }, 60000); // 让"X 分钟前"走动
   readUrlState();
@@ -754,6 +798,11 @@ function origUrl(c) {
             @click="toggleTheme"
             :title="themeMeta.tip"
           ><span class="theme-icon">{{ themeMeta.icon }}</span><span class="theme-label">{{ themeMeta.label }}</span></button>
+          <button
+            class="font-toggle"
+            @click="toggleFont"
+            :title="fontMeta.tip + '；字体文件随本站加载，首次切换需下载约 1MB'"
+          >字 {{ fontMeta.label }}</button>
           <span class="font-ctl" title="调整全站字号，偏好存本机；点中间百分比可重置为 100%">
             <button class="font-btn" @click="changeFont(-FONT_STEP)" :disabled="fontAtMin" aria-label="缩小字号">A−</button>
             <button class="font-btn font-val" @click="resetFont" :title="'当前 ' + fontPct + '，点击重置为 100%'">{{ fontPct }}</button>
