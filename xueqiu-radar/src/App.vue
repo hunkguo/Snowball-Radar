@@ -24,6 +24,7 @@ const favTotal = ref(0);                               // 服务端收藏总数
 const favOnly = ref(false);                            // 只看收藏（收藏模式下已读也照常显示）
 const showFilters = ref(false);                        // 头部高级筛选面板：默认收起
 const showMoreActions = ref(false);                    // 底部统计/清除面板：默认收起
+const showToolbar = ref(false);                        // 头部工具栏（排序/主题/字号）：默认收起
 const CLEAR_DAYS = [1, 3, 5, 7];
 const clearDays = ref(CLEAR_DAYS.includes(savedPrefs.clearDays) ? savedPrefs.clearDays : 3); // 清除范围（近 N 天资讯）
 
@@ -711,24 +712,32 @@ function origUrl(c) {
         <div class="sub" v-if="total">近 10 天共 {{ total }} 条</div>
       </div>
       <div class="topbar-actions">
-        <button @click="sort = (sort === 'jev' ? 'ts' : 'jev'); onFilterChange()">
-          {{ sort === "jev" ? "按时间 ↓" : "按价值 ↓" }}
-        </button>
         <button
-          @click="asc = !asc; onFilterChange()"
-          :title="asc ? '当前旧在前（时间升序），点击改为新在前' : '当前新在前（时间倒序），点击改为旧在前'"
-        >{{ asc ? "旧在前 ↑" : "新在前 ↓" }}</button>
-        <button @click="reload">刷新</button>
-        <button
-          class="theme-toggle"
-          @click="toggleTheme"
-          :title="themeMeta.tip"
-        ><span class="theme-icon">{{ themeMeta.icon }}</span><span class="theme-label">{{ themeMeta.label }}</span></button>
-        <span class="font-ctl" title="调整全站字号，偏好存本机；点中间百分比可重置为 100%">
-          <button class="font-btn" @click="changeFont(-FONT_STEP)" :disabled="fontAtMin" aria-label="缩小字号">A−</button>
-          <button class="font-btn font-val" @click="resetFont" :title="'当前 ' + fontPct + '，点击重置为 100%'">{{ fontPct }}</button>
-          <button class="font-btn" @click="changeFont(FONT_STEP)" :disabled="fontAtMax" aria-label="放大字号">A+</button>
-        </span>
+          class="panel-toggle"
+          :class="{ on: showToolbar }"
+          @click="showToolbar = !showToolbar"
+          :title="showToolbar ? '收起排序 / 主题 / 字号工具' : '展开排序 / 主题 / 字号工具'"
+        >{{ showToolbar ? "收起工具 ▲" : "工具 ▼" }}</button>
+        <template v-if="showToolbar">
+          <button @click="sort = (sort === 'jev' ? 'ts' : 'jev'); onFilterChange()">
+            {{ sort === "jev" ? "按时间 ↓" : "按价值 ↓" }}
+          </button>
+          <button
+            @click="asc = !asc; onFilterChange()"
+            :title="asc ? '当前旧在前（时间升序），点击改为新在前' : '当前新在前（时间倒序），点击改为旧在前'"
+          >{{ asc ? "旧在前 ↑" : "新在前 ↓" }}</button>
+          <button @click="reload">刷新</button>
+          <button
+            class="theme-toggle"
+            @click="toggleTheme"
+            :title="themeMeta.tip"
+          ><span class="theme-icon">{{ themeMeta.icon }}</span><span class="theme-label">{{ themeMeta.label }}</span></button>
+          <span class="font-ctl" title="调整全站字号，偏好存本机；点中间百分比可重置为 100%">
+            <button class="font-btn" @click="changeFont(-FONT_STEP)" :disabled="fontAtMin" aria-label="缩小字号">A−</button>
+            <button class="font-btn font-val" @click="resetFont" :title="'当前 ' + fontPct + '，点击重置为 100%'">{{ fontPct }}</button>
+            <button class="font-btn" @click="changeFont(FONT_STEP)" :disabled="fontAtMax" aria-label="放大字号">A+</button>
+          </span>
+        </template>
       </div>
     </div>
 
