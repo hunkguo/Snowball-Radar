@@ -22,6 +22,8 @@ const autoMark = ref(savedPrefs.autoMark !== false);   // 默认滚动自动已�
 const readTotal = ref(0);                              // 服务端已读总数
 const favTotal = ref(0);                               // 服务端收藏总数
 const favOnly = ref(false);                            // 只看收藏（收藏模式下已读也照常显示）
+const showFilters = ref(false);                        // 头部高级筛选面板：默认收起
+const showMoreActions = ref(false);                    // 底部统计/清除面板：默认收起
 const CLEAR_DAYS = [1, 3, 5, 7];
 const clearDays = ref(CLEAR_DAYS.includes(savedPrefs.clearDays) ? savedPrefs.clearDays : 3); // 清除范围（近 N 天资讯）
 
@@ -647,6 +649,10 @@ function hitLabel(c) {
 const hasActiveFilter = computed(() =>
   !!(favOnly.value || sectionFilter.value || search.value.trim() || stockFilter.value.trim() || minScore.value)
 );
+// 高级筛选（搜索/标的/分数/收藏）是否有值——收起时也要提示用户当前有筛选在生效
+const hasAdvancedFilter = computed(() =>
+  !!(favOnly.value || search.value.trim() || stockFilter.value.trim() || minScore.value)
+);
 
 // 按「日期」分段（时间线视觉分隔，不做任何关联推算）
 const timeline = computed(() => {
@@ -702,12 +708,7 @@ function origUrl(c) {
     <div class="topbar">
       <div>
         <h1>股票评论雷达 · 评论时间线</h1>
-        <div class="sub">
-          按时间线浏览自动抓取的高价值股票社区评论
-          <template v-if="total">
-            · 近 10 天共 {{ total }} 条 · 第 {{ page }} / {{ totalPages }} 页
-          </template>
-        </div>
+        <div class="sub" v-if="total">近 10 天共 {{ total }} 条</div>
       </div>
       <div class="topbar-actions">
         <button @click="sort = (sort === 'jev' ? 'ts' : 'jev'); onFilterChange()">
@@ -748,22 +749,30 @@ function origUrl(c) {
       >{{ t.label }}</button>
     </div>
 
+    <!-- 高级筛选：默认收起，点「筛选」展开；有筛选生效时按钮高亮提示 -->
     <div class="filters">
-      <input v-model="search" @input="onFilterInput" placeholder="搜索正文 / 作者" />
-      <input v-model="stockFilter" @input="onFilterInput" placeholder="按标的筛选（如 澜起科技）" />
-      <select v-model.number="minScore" @change="onFilterChange">
-        <option :value="0">分数 ≥ 0</option>
-        <option :value="7">分数 ≥ 7</option>
-        <option :value="12">分数 ≥ 12</option>
-        <option :value="15">分数 ≥ 15</option>
-      </select>
       <button
-        class="fav-filter"
-        :class="{ active: favOnly }"
-        @click="favOnly = !favOnly; onFilterChange()"
-        :title="favOnly ? '当前只看收藏（已读的收藏也会显示），点击取消' : '只看收藏的资讯，不受已读/隐藏已读影响'"
-      >★ 只看收藏</button>
-      <span class="count" title="只保留最近 10 天入库的线索；旧数据每天 00:00 自动清理，所以总数是滚动的、不是历史累计">近 10 天 {{ total }} 条</span>
+        class="panel-toggle"
+        :class="{ on: showFilters, dirty: hasAdvancedFilter }"
+        @click="showFilters = !showFilters"
+        :title="showFilters ? '收起搜索 / 标的 / 分数 / 收藏筛选' : '展开搜索 / 标的 / 分数 / 收藏筛选'"
+      >{{ showFilters ? "收起筛选 ▲" : "筛选 ▼" }}<span v-if="hasAdvancedFilter" class="dirty-dot"></span></button>
+      <template v-if="showFilters">
+        <input v-model="search" @input="onFilterInput" placeholder="搜索正文 / 作者" />
+        <input v-model="stockFilter" @input="onFilterInput" placeholder="按标的筛选（如 澜起科技）" />
+        <select v-model.number="minScore" @change="onFilterChange">
+          <option :value="0">分数 ≥ 0</option>
+          <option :value="7">分数 ≥ 7</option>
+          <option :value="12">分数 ≥ 12</option>
+          <option :value="15">分数 ≥ 15</option>
+        </select>
+        <button
+          class="fav-filter"
+          :class="{ active: favOnly }"
+          @click="favOnly = !favOnly; onFilterChange()"
+          :title="favOnly ? '当前只看收藏（已读的收藏也会显示），点击取消' : '只看收藏的资讯，不受已读/隐藏已读影响'"
+        >★ 只看收藏</button>
+      </template>
     </div>
 
     <div v-if="loading" class="loading">加载中…</div>
@@ -872,17 +881,26 @@ function origUrl(c) {
       <label class="rchk" title="每 20 分钟弹出一次柔和的休息提醒（页面不可见时不计时），保护眼睛">
         <input type="checkbox" v-model="restReminder" @change="onRestPrefChange"> 休息提醒
       </label>
-      <span class="rstat">已读 <b>{{ readTotal }}</b> 条</span>
-      <span class="rstat">收藏 <b>{{ favTotal }}</b> 条</span>
       <button class="rbtn pg-mark" @click="markPageRead" :disabled="loading || !clues.length" title="读完这一页，点一下把这页全部标为已读">本页全标已读</button>
-      <span class="rclear" title="按资讯日期恢复近 N 天的已读，方便重读这几天的评论">
-        清除
-        <select v-model.number="clearDays" @change="savePrefs">
-          <option v-for="d in CLEAR_DAYS" :key="d" :value="d">近 {{ d }} 天</option>
-        </select>
-        <button class="rbtn" @click="clearReadRange" :disabled="loading || !readTotal">恢复未读</button>
-        <button class="rbtn rbtn-minor" @click="clearAllRead" :disabled="loading || !readTotal" title="重置全部已读（量大，慎用）">全部</button>
-      </span>
+      <!-- 不常用的统计与清除：默认收起，点「更多」展开 -->
+      <button
+        class="panel-toggle"
+        :class="{ on: showMoreActions }"
+        @click="showMoreActions = !showMoreActions"
+        :title="showMoreActions ? '收起已读/收藏统计与清除' : '展开已读/收藏统计与清除'"
+      >{{ showMoreActions ? "收起 ▲" : "更多 ▼" }}</button>
+      <template v-if="showMoreActions">
+        <span class="rstat">已读 <b>{{ readTotal }}</b> 条</span>
+        <span class="rstat">收藏 <b>{{ favTotal }}</b> 条</span>
+        <span class="rclear" title="按资讯日期恢复近 N 天的已读，方便重读这几天的评论">
+          清除
+          <select v-model.number="clearDays" @change="savePrefs">
+            <option v-for="d in CLEAR_DAYS" :key="d" :value="d">近 {{ d }} 天</option>
+          </select>
+          <button class="rbtn" @click="clearReadRange" :disabled="loading || !readTotal">恢复未读</button>
+          <button class="rbtn rbtn-minor" @click="clearAllRead" :disabled="loading || !readTotal" title="重置全部已读（量大，慎用）">全部</button>
+        </span>
+      </template>
     </div>
 
     <div class="app-version" title="构建时烧入的 git commit 与构建时间；对比仓库最新提交即可判断是否最新代码">

@@ -73,6 +73,28 @@ button {
 }
 button:hover { border-color: var(--accent); }
 
+/* 折叠面板开关：低调文字按钮，与主体控件区分；有筛选生效时用小圆点提示 */
+.panel-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: calc(12px * var(--fs));
+  padding: 5px 10px;
+  background: transparent;
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  white-space: nowrap;
+}
+.panel-toggle:hover { color: var(--text); border-color: var(--accent); }
+.panel-toggle.on { color: var(--accent); border-color: var(--accent); background: var(--panel-2); }
+.panel-toggle .dirty-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--amber);
+}
+
 input, select {
   background: var(--panel);
   color: var(--text);
@@ -682,15 +704,10 @@ input:focus, select:focus { border-color: var(--accent); }
     font-size: calc(12px * var(--fs));
   }
 
-  /* 筛选区：两个输入框各占一行，其余均分 */
+  /* 筛选区：默认只显示「筛选」开关，展开后输入框各占一行 */
   .filters { gap: 6px; margin: 10px 0; }
   .filters input { flex: 1 1 100%; width: 100%; }
   .filters select, .filters .fav-filter { flex: 1 1 auto; }
-  .filters .count {
-    flex: 1 1 100%;
-    text-align: center;
-    font-size: calc(11px * var(--fs));
-  }
 
   /* 分页：缩小按钮与跳页输入，图注单行 */
   .pager { gap: 6px; margin: 18px 0 4px; }
@@ -715,7 +732,9 @@ input:focus, select:focus { border-color: var(--accent); }
   }
   .readbar-bottom .rchk,
   .readbar-bottom .rstat { font-size: calc(12px * var(--fs)); }
-  .readbar-bottom .pg-mark { grid-column: 1 / -1; }
+  .readbar-bottom .pg-mark,
+  .readbar-bottom .panel-toggle { grid-column: 1 / -1; }
+  .readbar-bottom .panel-toggle { justify-self: start; }
   .readbar-bottom .rclear {
     grid-column: 1 / -1;
     margin-left: 0;
