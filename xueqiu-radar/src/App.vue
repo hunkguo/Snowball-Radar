@@ -701,7 +701,7 @@ function origUrl(c) {
   <div>
     <div class="topbar">
       <div>
-        <h1>股票评论雷达 · 评论时间线</h1>
+        <h1>股票线索雷达</h1>
         <div class="sub" v-if="total">近 10 天共 {{ total }} 条</div>
       </div>
       <div class="topbar-actions">
