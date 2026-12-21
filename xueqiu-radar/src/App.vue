@@ -438,6 +438,7 @@ function teardownObserver() {
 // 构建版本：Vite 在打包时注入 git commit 与构建时间，页面底部展示
 const BUILD_HASH = typeof __BUILD_HASH__ !== "undefined" ? __BUILD_HASH__ : "dev";
 const BUILD_TIME = typeof __BUILD_TIME__ !== "undefined" ? __BUILD_TIME__ : "-";
+const BUILD_SHORT_TIME = BUILD_TIME.slice(5); // 2026-12-21 15:59 → 12-21 15:59
 
 // 诊断入口：浏览器控制台执行 __xrReadDiag() 可看自动已读为何没生效
 if (typeof window !== "undefined") {
@@ -806,10 +807,11 @@ function origUrl(c) {
       <template v-else-if="hasActiveFilter">当前筛选条件下暂无数据，试试切换板块或清空筛选条件。</template>
       <template v-else>暂无数据。请先让上传工具运行一轮并开启上传（--upload 指定 Worker 地址）。</template>
     </div>
-    <div v-else-if="!visibleClues.length" class="empty">
-      本批 {{ clues.length }} 条都已读过 ✓（累计已标记 {{ readTotal }} 条）。<br>
-      继续往下滚会加载下一批；取消勾选「隐藏已读」可回看，或用「清除 → 近 N 天 → 恢复未读」重读某几天。
-    </div>
+    <div
+      v-else-if="!visibleClues.length"
+      class="empty"
+      :title="'累计已标记 ' + readTotal + ' 条。关闭「隐藏已读」可回看；重读某几天用底部「更多 → 清除 → 近 N 天 → 恢复未读」。'"
+    >本批 {{ clues.length }} 条已读完 ✓（累计 {{ readTotal }} 条）· 下滚加载下一批，关闭「隐藏已读」可回看</div>
     <div v-else>
       <div v-for="[day, items] in timeline" :key="day">
         <div class="day-divider">{{ dayLabel(day) }}</div>
@@ -908,8 +910,8 @@ function origUrl(c) {
       </template>
     </div>
 
-    <div class="app-version" title="构建时烧入的 git commit 与构建时间；对比仓库最新提交即可判断是否最新代码">
-      <span class="v-dot"></span>代码版本 <code>{{ BUILD_HASH }}</code> · 构建于 {{ BUILD_TIME }}
+    <div class="app-version" :title="'代码版本 ' + BUILD_HASH + ' · 构建于 ' + BUILD_TIME">
+      <span class="v-dot"></span><code>{{ BUILD_HASH }}</code> · {{ BUILD_SHORT_TIME }}
     </div>
 
     <div class="float-nav" v-show="showToTop || showToBottom">
