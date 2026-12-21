@@ -20,8 +20,6 @@
   --green: #4f8a5c;
   --red: #bb5149;
   --amber: #a9791f;
-  /* 底部悬浮操作条高度：页面留白、右下角导航上移都引用它，避免互相遮挡 */
-  --dock-h: 56px;
 }
 
 /* 深色：系统深色（auto）或用户手动选 dark 时由 JS 写入 data-theme="dark" */
@@ -74,7 +72,7 @@ html, body {
   -webkit-font-smoothing: antialiased;
 }
 
-#app { max-width: 980px; margin: 0 auto; padding: 16px 16px calc(var(--dock-h) + 24px); }
+#app { max-width: 980px; margin: 0 auto; padding: 16px 16px 32px; }
 
 a { color: var(--accent); text-decoration: none; }
 
@@ -301,21 +299,13 @@ input:focus, select:focus { border-color: var(--accent); }
   border-color: var(--border);
 }
 /* 底部阅读操作条：固定悬浮在屏幕底边，滚动时始终可见可点（无限滚动下页面底部够不着） */
-.readbar-bottom {
-  position: fixed;
-  left: 50%;
-  bottom: 0;
-  transform: translateX(-50%);
-  width: min(980px, 100%);
-  z-index: 55;
-  margin: 0;
-  padding: 8px 16px;
-  justify-content: center;
-  border-radius: 12px 12px 0 0;
-  border-bottom: none;
-  box-shadow: 0 -4px 18px rgba(0, 0, 0, 0.18);
+/* 阅读操作并入头部「选项」面板：普通内联卡片，不再是底部悬浮条 */
+.readbar-options {
+  margin: 10px 0 4px;
+  padding: 8px 12px;
+  justify-content: flex-start;
 }
-.readbar-bottom .pg-mark { color: var(--green); }
+.readbar-options .pg-mark { color: var(--green); }
 
 .clue {
   border-left: 3px solid var(--border);
@@ -573,7 +563,7 @@ input:focus, select:focus { border-color: var(--accent); }
 .float-nav {
   position: fixed;
   right: 22px;
-  bottom: calc(var(--dock-h) + 12px);
+  bottom: 26px;
   z-index: 60;
   display: flex;
   flex-direction: column;
@@ -770,25 +760,24 @@ input:focus, select:focus { border-color: var(--accent); }
   .pager .pg-jump input { width: 48px; height: 32px; }
   .pg-caption { font-size: calc(11px * var(--fs)); gap: 6px; }
 
-  /* 悬浮操作条：三列压成两行（3 开关一行 + 全标已读/更多一行），尽量少占屏 */
-  :root { --dock-h: 92px; }
-  .readbar-bottom {
+  /* 阅读操作并入选项面板：手机上换行铺开，不再悬浮占屏 */
+  .readbar-options {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 6px 8px;
     padding: 8px 10px;
   }
-  .readbar-bottom .rchk,
-  .readbar-bottom .rstat { font-size: calc(11px * var(--fs)); }
-  .readbar-bottom .pg-mark { grid-column: span 2; }
-  .readbar-bottom .panel-toggle { justify-self: stretch; text-align: center; }
-  .readbar-bottom .rclear {
+  .readbar-options .rchk,
+  .readbar-options .rstat { font-size: calc(11px * var(--fs)); }
+  .readbar-options .pg-mark,
+  .readbar-options .panel-toggle { grid-column: 1 / -1; }
+  .readbar-options .rclear {
     grid-column: 1 / -1;
     margin-left: 0;
     justify-content: flex-start;
     flex-wrap: wrap;
   }
-  .readbar-bottom .rbtn { padding: 5px 8px; font-size: calc(11px * var(--fs)); }
+  .readbar-options .rbtn { padding: 5px 8px; font-size: calc(11px * var(--fs)); }
   .app-version { font-size: calc(10px * var(--fs)); padding-bottom: 8px; }
 }
 

@@ -269,7 +269,6 @@ onMounted(async () => {
   await loadPage(true);
   window.addEventListener("scroll", onScroll, { passive: true });
   window.addEventListener("popstate", onPopState);
-  setupLoadObserver();
   onScroll();
 });
 onUnmounted(() => {
@@ -298,6 +297,9 @@ function onScroll() {
   const max = (doc.scrollHeight || document.body.scrollHeight || 0) - (window.innerHeight || 0);
   showToBottom.value = max > 200 && y < max - 200;
   scheduleScan(); // 滚动兜底：即使 IO 回调因浏览器差异没来，也能标已读
+  // 触底加载兜底：距底部 400px 内且还有更多，直接补下一批。
+  // IntersectionObserver 在部分浏览器/短页面下不回调，这道兜底保证滚动一定能触发。
+  if (hasMore.value && !loadingMore.value && !loading.value && y >= max - 400) loadMore();
 }
 function scrollToTop() {
   window.scrollTo({ top: 0, behavior: "smooth" });
@@ -345,13 +347,16 @@ async function loadPage(withRounds = false) {
       pg = await fetchCluesPage(params);
     }
     applyPage(pg);
-    await nextTick();
-    setupReadObserver();
   } catch (e) {
     error.value = e.message;
   } finally {
     loading.value = false;
   }
+  // 关键：观察器必须在 loading=false 之后建立——否则此刻列表还是「加载中」占位、
+  // 哨兵元素不存在，setupLoadObserver 拿到 null 直接返回，导致只能手动点「加载更多」。
+  await nextTick();
+  setupReadObserver();
+  setupLoadObserver();
 }
 
 // 把一批结果并入列表并刷新计数（首屏与追加共用）
@@ -371,16 +376,29 @@ function applyPage(pg) {
   hasMore.value = !!pg.has_more;
 }
 
+// 哨兵是否仍在视口附近：加载后若还看得见就继续补，直到填满视口或没有更多。
+// 解决「内容比屏幕短 / 大屏下哨兵一直可见」时 IntersectionObserver 不重复回调的问题。
+function sentinelNearViewport() {
+  const el = loadSentinel.value;
+  if (!el) return false;
+  const r = el.getBoundingClientRect();
+  return r.top < (window.innerHeight || 0) + 300;
+}
+
 // 触底加载下一批（offset = 已加载条数，稳定不重复）
 async function loadMore() {
   if (loadingMore.value || loading.value || !hasMore.value || error.value) return;
   loadingMore.value = true;
   try {
-    const params = { ...currentParams.value, offset: clues.value.length };
-    const pg = await fetchCluesPage(params);
-    applyPage(pg);
-    await nextTick();
-    setupReadObserver();   // 新卡片纳入自动已读观察
+    // 单轮最多连补 5 批（50 条），防止极端情况下无限循环
+    for (let i = 0; i < 5 && hasMore.value; i++) {
+      const params = { ...currentParams.value, offset: clues.value.length };
+      const pg = await fetchCluesPage(params);
+      applyPage(pg);
+      await nextTick();
+      setupReadObserver();   // 新卡片纳入自动已读观察
+      if (!sentinelNearViewport()) break;  // 哨兵已被推离视口，等用户继续滚
+    }
   } catch (e) {
     error.value = "加载更多失败：" + e.message;
   } finally {
@@ -782,7 +800,7 @@ function origUrl(c) {
           class="panel-toggle"
           :class="{ on: showOptions, dirty: hasAdvancedFilter }"
           @click="showOptions = !showOptions"
-          :title="showOptions ? '收起排序 / 主题 / 字号 / 筛选' : '展开排序 / 主题 / 字号 / 筛选'"
+          :title="showOptions ? '收起排序 / 主题 / 字号 / 筛选 / 阅读设置' : '展开排序 / 主题 / 字号 / 筛选 / 阅读设置'"
         >{{ showOptions ? "收起选项 ▲" : "选项 ▼" }}<span v-if="hasAdvancedFilter" class="dirty-dot"></span></button>
         <template v-if="showOptions">
           <button @click="sort = (sort === 'jev' ? 'ts' : 'jev'); onFilterChange()">
@@ -845,6 +863,38 @@ function origUrl(c) {
         @click="favOnly = !favOnly; onFilterChange()"
         :title="favOnly ? '当前只看收藏（已读的收藏也会显示），点击取消' : '只看收藏的资讯，不受已读/隐藏已读影响'"
       >★ 只看收藏</button>
+    </div>
+
+    <!-- 阅读操作：并入头部「选项」，默认收起；原底部悬浮条取消 -->
+    <div class="readbar readbar-options" v-if="showOptions">
+      <label class="rchk" title="勾选后已读资讯从列表消失（本机即时过滤，已读状态本身仍跨设备同步）">
+        <input type="checkbox" v-model="hideRead" @change="onReadPrefChange"> 隐藏已读
+      </label>
+      <label class="rchk" title="看过的卡片往下滚出视野后才标已读，正在读的不会变色；快速划过不算">
+        <input type="checkbox" v-model="autoMark" @change="onAutoMarkChange"> 滚动自动已读
+      </label>
+      <label class="rchk" title="每 20 分钟弹出一次柔和的休息提醒（页面不可见时不计时），保护眼睛">
+        <input type="checkbox" v-model="restReminder" @change="onRestPrefChange"> 休息提醒
+      </label>
+      <button class="rbtn pg-mark" @click="markPageRead" :disabled="loading || !visibleClues.length" title="把当前已加载的资讯全部标为已读">已加载全标已读</button>
+      <button
+        class="panel-toggle"
+        :class="{ on: showMoreActions }"
+        @click="showMoreActions = !showMoreActions"
+        :title="showMoreActions ? '收起已读/收藏统计与清除' : '展开已读/收藏统计与清除'"
+      >{{ showMoreActions ? "收起 ▲" : "更多 ▼" }}</button>
+      <template v-if="showMoreActions">
+        <span class="rstat">已读 <b>{{ readTotal }}</b> 条</span>
+        <span class="rstat">收藏 <b>{{ favTotal }}</b> 条</span>
+        <span class="rclear" title="按资讯日期恢复近 N 天的已读，方便重读这几天的评论">
+          清除
+          <select v-model.number="clearDays" @change="savePrefs">
+            <option v-for="d in CLEAR_DAYS" :key="d" :value="d">近 {{ d }} 天</option>
+          </select>
+          <button class="rbtn" @click="clearReadRange" :disabled="loading || !readTotal">恢复未读</button>
+          <button class="rbtn rbtn-minor" @click="clearAllRead" :disabled="loading || !readTotal" title="重置全部已读（量大，慎用）">全部</button>
+        </span>
+      </template>
     </div>
 
     <div v-if="loading && !clues.length" class="loading">加载中…</div>
@@ -924,39 +974,6 @@ function origUrl(c) {
         <span v-else class="ls-end">— 已全部加载 —</span>
       </div>
       <div ref="loadSentinel" class="load-sentinel" aria-hidden="true"></div>
-    </div>
-
-    <!-- 阅读操作（底部）：开关 + 标记 + 进度 + 清除，全部读完时也要能看到入口 -->
-    <div class="readbar readbar-bottom" v-if="!loading && !error">
-      <label class="rchk" title="勾选后已读资讯从列表消失（本机即时过滤，已读状态本身仍跨设备同步）">
-        <input type="checkbox" v-model="hideRead" @change="onReadPrefChange"> 隐藏已读
-      </label>
-      <label class="rchk" title="看过的卡片往下滚出视野后才标已读，正在读的不会变色；快速划过不算">
-        <input type="checkbox" v-model="autoMark" @change="onAutoMarkChange"> 滚动自动已读
-      </label>
-      <label class="rchk" title="每 20 分钟弹出一次柔和的休息提醒（页面不可见时不计时），保护眼睛">
-        <input type="checkbox" v-model="restReminder" @change="onRestPrefChange"> 休息提醒
-      </label>
-      <button class="rbtn pg-mark" @click="markPageRead" :disabled="loading || !visibleClues.length" title="把当前已加载的资讯全部标为已读">已加载全标已读</button>
-      <!-- 不常用的统计与清除：默认收起，点「更多」展开 -->
-      <button
-        class="panel-toggle"
-        :class="{ on: showMoreActions }"
-        @click="showMoreActions = !showMoreActions"
-        :title="showMoreActions ? '收起已读/收藏统计与清除' : '展开已读/收藏统计与清除'"
-      >{{ showMoreActions ? "收起 ▲" : "更多 ▼" }}</button>
-      <template v-if="showMoreActions">
-        <span class="rstat">已读 <b>{{ readTotal }}</b> 条</span>
-        <span class="rstat">收藏 <b>{{ favTotal }}</b> 条</span>
-        <span class="rclear" title="按资讯日期恢复近 N 天的已读，方便重读这几天的评论">
-          清除
-          <select v-model.number="clearDays" @change="savePrefs">
-            <option v-for="d in CLEAR_DAYS" :key="d" :value="d">近 {{ d }} 天</option>
-          </select>
-          <button class="rbtn" @click="clearReadRange" :disabled="loading || !readTotal">恢复未读</button>
-          <button class="rbtn rbtn-minor" @click="clearAllRead" :disabled="loading || !readTotal" title="重置全部已读（量大，慎用）">全部</button>
-        </span>
-      </template>
     </div>
 
     <div class="app-version" :title="'代码版本 ' + BUILD_HASH + ' · 构建于 ' + BUILD_TIME">
