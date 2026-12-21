@@ -769,8 +769,7 @@ input:focus, select:focus { border-color: var(--accent); }
   }
   .readbar-options .rchk,
   .readbar-options .rstat { font-size: calc(11px * var(--fs)); }
-  .readbar-options .pg-mark,
-  .readbar-options .panel-toggle { grid-column: 1 / -1; }
+  .readbar-options .pg-mark { grid-column: 1 / -1; }
   .readbar-options .rclear {
     grid-column: 1 / -1;
     margin-left: 0;

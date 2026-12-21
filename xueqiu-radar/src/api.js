@@ -29,12 +29,15 @@ export async function fetchRounds() {
 }
 
 // 拉取一批线索（滚动加载：offset/limit 追加 + 服务端筛选 + 排序）
-// params: { stock, q, min, order, sort, section, favorite, limit, offset }
+// params: { stock, q, min, order, sort, section, favorite, unread, limit, offset }
 //   sort: "ts"(默认，按时间) | "jev"(按 Jev 价值分降序)
 //   section: ""(全部) | "recommend"(推荐) | "hot"(热门) | "follow"(关注) | "topic"(热点话题)
-//   favorite:true = 只看收藏（服务端按 favorites 表过滤）
-// 注意：这里**不传 unread**。滚动加载需要稳定的 offset，若服务端按已读过滤，
-// 用户边读边标记会让数据集缩小、offset 错位漏条。已读改由前端本地过滤显示。
+//   favorite:true = 只看收藏（服务端按 favorites 表过滤，此时自动忽略 unread）
+//   unread:true   = 只看未读（服务端按 reads 表过滤；默认阅读模式开启）
+// 注意 offset 语义随 unread 变化：
+//   unread=false：数据集稳定（全部线索），offset = 已加载条数。
+//   unread=true ：数据集是「当前未读集」，用户标已读会让它缩小；调用方须传
+//                 「已加载条目中仍为未读的数量」作 offset，才不会错位漏条。
 // 返回: { clues, total, unread_total, read_total, fav_total, has_more, limit, offset }
 export async function fetchCluesPage(params = {}) {
   const p = new URLSearchParams();
@@ -45,6 +48,7 @@ export async function fetchCluesPage(params = {}) {
   if (params.sort) p.set("sort", params.sort);
   if (params.section) p.set("section", params.section);
   if (params.favorite) p.set("favorite", "1");
+  if (params.unread) p.set("unread", "1");
   if (params.round) p.set("round", params.round);
   if (params.limit != null) p.set("limit", String(params.limit));
   if (params.offset != null) p.set("offset", String(params.offset));

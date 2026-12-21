@@ -48,7 +48,6 @@ const readTotal = ref(0);                              // 服务端已读总数
 const favTotal = ref(0);                               // 服务端收藏总数
 const favOnly = ref(false);                            // 只看收藏（收藏模式下已读也照常显示）
 const showOptions = ref(false);                        // 头部「选项」：工具栏 + 高级筛选统一开关，默认收起
-const showMoreActions = ref(false);                    // 底部统计/清除面板：默认收起
 const CLEAR_DAYS = [1, 3, 5, 7];
 const clearDays = ref(CLEAR_DAYS.includes(savedPrefs.clearDays) ? savedPrefs.clearDays : 3); // 清除范围（近 N 天资讯）
 
@@ -309,6 +308,10 @@ function scrollToBottom() {
   window.scrollTo({ top: doc.scrollHeight || document.body.scrollHeight || 0, behavior: "smooth" });
 }
 
+// 是否按「只看未读」向服务端拉取。默认隐藏已读 → 只拉未读，滚动不再灌入已读旧数据。
+// 用户主动取消「隐藏已读」（明确要看已读）或进入收藏模式时，走全集。
+const unreadMode = computed(() => hideRead.value && !favOnly.value);
+
 const currentParams = computed(() => ({
   stock: stockFilter.value.trim(),
   q: search.value.trim(),
@@ -316,18 +319,25 @@ const currentParams = computed(() => ({
   order: asc.value ? "asc" : "desc",
   sort: sort.value,
   section: sectionFilter.value,
-  // 不传 unread：滚动追加需要稳定 offset，已读由前端本地过滤（见 visibleClues）。
+  // 服务端按 reads 表过滤：只返回未读。offset 口径见 nextOffset()。
+  unread: unreadMode.value,
   favorite: favOnly.value,
   limit: PAGE,
 }));
 
-// 已读由本地过滤：隐藏已读且非收藏模式时，只渲染未读卡片。
-// 不在服务端过滤是为了让 offset 稳定——用户边读边标记不会让后续批次错位漏条。
+// 本地再过滤一道：滚动中刚标已读的卡片即时从视图消失，无需等下一批请求。
+// 真正的「只加载未读」在服务端完成（见 currentParams.unread）。
 const visibleClues = computed(() =>
-  (hideRead.value && !favOnly.value)
-    ? clues.value.filter((c) => !c.is_read)
-    : clues.value
+  unreadMode.value ? clues.value.filter((c) => !c.is_read) : clues.value
 );
+
+// 下一批的 offset：
+// - 全集模式（看已读/收藏）：数据集稳定，offset = 已加载条数。
+// - 未读模式：已读会从服务端未读集里移除，数据集缩小。用「已加载里仍为未读的条数」
+//   作偏移，正好等于未读集里已被消费的条数，保证不漏条、不重复。
+function nextOffset() {
+  return unreadMode.value ? clues.value.filter((c) => !c.is_read).length : clues.value.length;
+}
 
 // 重新加载（筛选/刷新/开关变更时调用）：清空列表回到第一批
 async function loadPage(withRounds = false) {
@@ -336,6 +346,8 @@ async function loadPage(withRounds = false) {
   seenIds.clear();
   clues.value = [];
   hasMore.value = false;
+  // 整页重载：旧的「看过」记录对应的卡片已不在，重置计时状态（唯一的清空时机）。
+  resetReadScanState();
   try {
     const params = { ...currentParams.value, offset: 0 };
     let pg;
@@ -385,14 +397,14 @@ function sentinelNearViewport() {
   return r.top < (window.innerHeight || 0) + 300;
 }
 
-// 触底加载下一批（offset = 已加载条数，稳定不重复）
+// 触底加载下一批（offset 见 nextOffset：未读模式用「已加载未读数」，避免错位漏条）
 async function loadMore() {
   if (loadingMore.value || loading.value || !hasMore.value || error.value) return;
   loadingMore.value = true;
   try {
     // 单轮最多连补 5 批（50 条），防止极端情况下无限循环
     for (let i = 0; i < 5 && hasMore.value; i++) {
-      const params = { ...currentParams.value, offset: clues.value.length };
+      const params = { ...currentParams.value, offset: nextOffset() };
       const pg = await fetchCluesPage(params);
       applyPage(pg);
       await nextTick();
@@ -472,12 +484,18 @@ function scheduleScan() {
   scanTimer = setTimeout(() => { scanTimer = null; scanVisibleCards(); }, 180);
 }
 
-function setupReadObserver() {
-  if (readObserver) { readObserver.disconnect(); readObserver = null; }
-  if (scanTimer) { clearTimeout(scanTimer); scanTimer = null; }
+// 只清「看过 / 计时中」的临时状态。标已读的攒批提交由 flushPendingReads 负责，
+// 不在这里动；整页重载（loadPage）与关闭自动已读时才调用。
+function resetReadScanState() {
   for (const t of readTimers.values()) clearTimeout(t);
   readTimers.clear();
   readSeen.clear();
+}
+function setupReadObserver() {
+  if (readObserver) { readObserver.disconnect(); readObserver = null; }
+  if (scanTimer) { clearTimeout(scanTimer); scanTimer = null; }
+  // 关键：不清 readTimers/readSeen。loadMore 每批都会重建观察器，若在这里清空，
+  // 已停留够 2 秒、等待滚出视野标记的卡片会丢失「看过」记录 → 自动已读失效。
   if (!autoMark.value) return;
   // 多阈值保证元素进出视口时都会回调；具体是否标记由 enoughVisible 自己算，
   // Safari / Firefox / Chrome 的 threshold 细节差异被抹平。
@@ -492,9 +510,7 @@ function setupReadObserver() {
 function teardownObserver() {
   if (readObserver) { readObserver.disconnect(); readObserver = null; }
   if (scanTimer) { clearTimeout(scanTimer); scanTimer = null; }
-  for (const t of readTimers.values()) clearTimeout(t);
-  readTimers.clear();
-  readSeen.clear();
+  resetReadScanState();
 }
 
 // 构建版本：Vite 在打包时注入 git commit 与构建时间，页面底部展示
@@ -610,13 +626,16 @@ async function doClear(fn, label) {
 
 async function onReadPrefChange() {
   savePrefs();
-  // 隐藏已读是本地过滤（visibleClues），切换即时生效，无需重拉列表、不丢滚动位置。
-  // 只需把待提交的已写回服务端，保证跨设备一致。
+  // 先把本机待提交的已读写回服务端，保证重拉时口径一致。
   await flushPendingReads();
+  // 切换「隐藏已读」会改变服务端取数口径（未读子集 ↔ 全集），旧列表的 offset 不再适用。
+  // 用户是主动点开的，清空回到顶部重拉符合预期，避免混用两种数据集导致漏条/重复。
+  await loadPage();
 }
 function onAutoMarkChange() {
   savePrefs();
-  setupReadObserver();
+  if (!autoMark.value) teardownObserver();  // 关闭时清掉「看过」记录，避免残留
+  else setupReadObserver();
 }
 
 // 筛选条件变化时，清空列表从头重新拉取
@@ -877,24 +896,16 @@ function origUrl(c) {
         <input type="checkbox" v-model="restReminder" @change="onRestPrefChange"> 休息提醒
       </label>
       <button class="rbtn pg-mark" @click="markPageRead" :disabled="loading || !visibleClues.length" title="把当前已加载的资讯全部标为已读">已加载全标已读</button>
-      <button
-        class="panel-toggle"
-        :class="{ on: showMoreActions }"
-        @click="showMoreActions = !showMoreActions"
-        :title="showMoreActions ? '收起已读/收藏统计与清除' : '展开已读/收藏统计与清除'"
-      >{{ showMoreActions ? "收起 ▲" : "更多 ▼" }}</button>
-      <template v-if="showMoreActions">
-        <span class="rstat">已读 <b>{{ readTotal }}</b> 条</span>
-        <span class="rstat">收藏 <b>{{ favTotal }}</b> 条</span>
-        <span class="rclear" title="按资讯日期恢复近 N 天的已读，方便重读这几天的评论">
-          清除
-          <select v-model.number="clearDays" @change="savePrefs">
-            <option v-for="d in CLEAR_DAYS" :key="d" :value="d">近 {{ d }} 天</option>
-          </select>
-          <button class="rbtn" @click="clearReadRange" :disabled="loading || !readTotal">恢复未读</button>
-          <button class="rbtn rbtn-minor" @click="clearAllRead" :disabled="loading || !readTotal" title="重置全部已读（量大，慎用）">全部</button>
-        </span>
-      </template>
+      <span class="rstat">已读 <b>{{ readTotal }}</b> 条</span>
+      <span class="rstat">收藏 <b>{{ favTotal }}</b> 条</span>
+      <span class="rclear" title="按资讯日期恢复近 N 天的已读，方便重读这几天的评论">
+        清除
+        <select v-model.number="clearDays" @change="savePrefs">
+          <option v-for="d in CLEAR_DAYS" :key="d" :value="d">近 {{ d }} 天</option>
+        </select>
+        <button class="rbtn" @click="clearReadRange" :disabled="loading || !readTotal">恢复未读</button>
+        <button class="rbtn rbtn-minor" @click="clearAllRead" :disabled="loading || !readTotal" title="重置全部已读（量大，慎用）">全部</button>
+      </span>
     </div>
 
     <div v-if="loading && !clues.length" class="loading">加载中…</div>
@@ -904,6 +915,7 @@ function origUrl(c) {
         还没有收藏的资讯。点资讯右上角的 ☆ 收藏，之后即使已读也能在「只看收藏」里找到。
       </template>
       <template v-else-if="hasActiveFilter">当前筛选条件下暂无数据，试试切换板块或清空筛选条件。</template>
+      <template v-else-if="unreadMode && readTotal">✓ 未读的都看完了（累计已读 {{ readTotal }} 条）· 关闭「隐藏已读」可回看全部。</template>
       <template v-else>暂无数据。请先让上传工具运行一轮并开启上传（--upload 指定 Worker 地址）。</template>
     </div>
     <div
