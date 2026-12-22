@@ -36,13 +36,15 @@ const lastUpdateTip = computed(() => {
 });
 
 // ── 已读进度（跨设备：状态存服务端 D1，按 clue_id 共享）──────────
-// 两个开关是「本机阅读偏好」，存 localStorage；已读本身不存本地。
+// 阅读偏好存 localStorage；已读本身不存本地（状态存服务端 D1）。
 const PREFS_KEY = "xr3_read_prefs";
+const PREF_VER = 4; // v4：恢复「隐藏已读」，勾选时服务端按未读分页，自动已读不隐藏
 function loadPrefs() {
   try { return JSON.parse(localStorage.getItem(PREFS_KEY)) || {}; } catch { return {}; }
 }
 const savedPrefs = loadPrefs();
-const hideRead = ref(savedPrefs.hideRead !== false);   // 默认隐藏已读
+// v3 曾移除「隐藏已读」；v4 恢复，默认不勾选（已读仅标记不隐藏），由用户显式勾选。
+const hideRead = ref(savedPrefs.prefVer === PREF_VER ? savedPrefs.hideRead === true : false);
 const autoMark = ref(savedPrefs.autoMark !== false);   // 默认滚动自动已读
 const readTotal = ref(0);                              // 服务端已读总数
 const favTotal = ref(0);                               // 服务端收藏总数
@@ -186,22 +188,42 @@ function toggleFont() {
 function savePrefs() {
   try {
     localStorage.setItem(PREFS_KEY, JSON.stringify({
-      hideRead: hideRead.value, autoMark: autoMark.value, clearDays: clearDays.value,
-      theme: theme.value, restReminder: restReminder.value, fontScale: fontScale.value,
-      fontMode: fontMode.value,
+      prefVer: PREF_VER, hideRead: hideRead.value, autoMark: autoMark.value,
+      clearDays: clearDays.value, theme: theme.value, restReminder: restReminder.value,
+      fontScale: fontScale.value, fontMode: fontMode.value,
     }));
   } catch { /* 隐私模式下忽略 */ }
 }
 
-// 滚动加载状态（追加模式：每次 20 条，滚到底自动加载下一批，不再有分页按钮）
+// 分页状态（整页替换模式：上一页/下一页 + 少量页码 + 跳页）
 const total = ref(0);          // 当前筛选下的总条数（服务端返回）
 const unreadTotal = ref(0);    // 未读条数（服务端返回，不受本地隐藏开关影响）
-const PAGE = 10;               // 每批加载条数
-const hasMore = ref(false);    // 服务端是否还有下一批
-const loadingMore = ref(false);// 防止重复触底加载
-const seenIds = new Set();     // 已加载的 clue_id，追加时去重
-const loadSentinel = ref(null);// 底部哨兵元素，进入视口即加载下一批
-let loadObserver = null;
+const page = ref(1);
+const PAGE = 50;
+const totalPages = computed(() => Math.max(1, Math.ceil(total.value / PAGE)));
+// 页码序列：以当前页为中心取 5 个连续页码（贴边时自动补齐，始终满 5 个），
+// 首末页常驻，缺口用 … 省略；再配合「跳至 N 页」一步直达，按钮少但不丢失定位能力。
+const PAGE_WINDOW = 5;
+const pageList = computed(() => {
+  const tp = totalPages.value;
+  const cur = Math.min(Math.max(1, page.value), tp);
+  const half = Math.floor(PAGE_WINDOW / 2);
+  let end = Math.min(tp, Math.max(1, cur - half) + PAGE_WINDOW - 1);
+  let start = Math.max(1, end - PAGE_WINDOW + 1);
+  end = Math.min(tp, start + PAGE_WINDOW - 1);
+  const out = [];
+  if (start > 1) {
+    out.push(1);
+    if (start > 2) out.push("…");
+  }
+  for (let p = start; p <= end; p++) out.push(p);
+  if (end < tp) {
+    if (end < tp - 1) out.push("…");
+    out.push(tp);
+  }
+  return out;
+});
+const jumpTo = ref("");
 
 // 筛选（全部在服务端执行）
 const stockFilter = ref("");
@@ -219,9 +241,10 @@ const SECTION_TABS = [
   { key: "topic", label: "热点话题" },
 ];
 
-// ── URL 状态（刷新/分享/前进后退都能还原筛选）──────────────
-// 视图状态写进 query string：?section=hot&q=xx&stock=xx&min=7&sort=jev&order=asc&fav=1
-// 滚动加载后不再有「页码」概念，URL 只保留筛选条件（列表始终从头按时间线加载）。
+// ── URL 状态（刷新/分享/前进后退都能定位到同一页）──────────────
+// 所有视图状态写进 query string：?page=3&section=hot&q=xx&stock=xx&min=7&sort=jev&order=asc&fav=1
+// 为什么不用「/p/3」这种伪静态路径：本站是 SPA + 静态资源，路径要靠 fallback 兜底，
+// assets 路由一变就 404；query 参数零依赖，也不会被 CDN 当静态文件缓存。
 const VALID_SECTIONS = ["", "recommend", "hot", "follow", "topic"];
 const VALID_MINS = [0, 7, 12, 15];
 
@@ -236,10 +259,13 @@ function readUrlState() {
   sort.value = sp.get("sort") === "jev" ? "jev" : "ts";
   asc.value = sp.get("order") === "asc";
   favOnly.value = sp.get("fav") === "1";
+  const p = parseInt(sp.get("page") || "", 10);
+  page.value = Number.isFinite(p) && p > 0 ? p : 1;
 }
 
 function writeUrlState(mode = "replace") {
   const sp = new URLSearchParams();
+  if (page.value > 1) sp.set("page", String(page.value));
   if (sectionFilter.value) sp.set("section", sectionFilter.value);
   if (search.value.trim()) sp.set("q", search.value.trim());
   if (stockFilter.value.trim()) sp.set("stock", stockFilter.value.trim());
@@ -250,15 +276,18 @@ function writeUrlState(mode = "replace") {
   const qs = sp.toString();
   const next = location.pathname + (qs ? "?" + qs : "");
   if (next === location.pathname + location.search) return;
-  try { history[mode + "State"]({}, "", next); } catch (e) { /* file:// 等场景忽略 */ }
+  // 翻页用 push（可后退），改筛选/输入用 replace（不刷屏历史记录）
+  try { history[mode + "State"]({ page: page.value }, "", next); } catch (e) { /* file:// 等场景忽略 */ }
 }
 
 function onPopState() {
   readUrlState();
+  consumedUnread = 0;
   loadPage(true);
 }
 
 onMounted(async () => {
+  savePrefs();       // 落盘偏好版本（v4 恢复隐藏已读，老偏好自动迁移为不勾选）
   applyTheme();      // 应用主题偏好（auto 按系统解析；index.html 已预设防闪烁）
   applyFontScale();  // 应用字号倍率（index.html 已预设防闪烁）
   applyFontMode();   // 应用阅读字体偏好（按需要加载项目内字体）
@@ -266,6 +295,7 @@ onMounted(async () => {
   clockTimer = setInterval(() => { nowTick.value = Date.now(); }, 60000); // 让"X 分钟前"走动
   readUrlState();
   await loadPage(true);
+  await clampPage();
   window.addEventListener("scroll", onScroll, { passive: true });
   window.addEventListener("popstate", onPopState);
   onScroll();
@@ -281,7 +311,6 @@ onUnmounted(() => {
     else if (darkMQ.removeListener) darkMQ.removeListener(onSystemThemeChange);
   }
   teardownObserver();
-  if (loadObserver) { loadObserver.disconnect(); loadObserver = null; }
   flushPendingReads(); // 离开前把还没提交的已读补发掉
 });
 
@@ -296,9 +325,6 @@ function onScroll() {
   const max = (doc.scrollHeight || document.body.scrollHeight || 0) - (window.innerHeight || 0);
   showToBottom.value = max > 200 && y < max - 200;
   scheduleScan(); // 滚动兜底：即使 IO 回调因浏览器差异没来，也能标已读
-  // 触底加载兜底：距底部 400px 内且还有更多，直接补下一批。
-  // IntersectionObserver 在部分浏览器/短页面下不回调，这道兜底保证滚动一定能触发。
-  if (hasMore.value && !loadingMore.value && !loading.value && y >= max - 400) loadMore();
 }
 function scrollToTop() {
   window.scrollTo({ top: 0, behavior: "smooth" });
@@ -308,9 +334,12 @@ function scrollToBottom() {
   window.scrollTo({ top: doc.scrollHeight || document.body.scrollHeight || 0, behavior: "smooth" });
 }
 
-// 是否按「只看未读」向服务端拉取。默认隐藏已读 → 只拉未读，滚动不再灌入已读旧数据。
-// 用户主动取消「隐藏已读」（明确要看已读）或进入收藏模式时，走全集。
+// 勾选「隐藏已读」且非收藏模式时，服务端按 reads 表只返回未读（分页数据集就是未读集）；
+// 取消勾选则保持全集翻页，已读打 ✓ 标记留在原位。
 const unreadMode = computed(() => hideRead.value && !favOnly.value);
+// 未读分页的游标补偿：自动已读会把条目从服务端未读集移除，使其缩小；
+// 记录本次浏览期间新标已读的条数，翻页时从 offset 中扣掉，避免跳过未读条目。
+let consumedUnread = 0;
 
 const currentParams = computed(() => ({
   stock: stockFilter.value.trim(),
@@ -319,37 +348,21 @@ const currentParams = computed(() => ({
   order: asc.value ? "asc" : "desc",
   sort: sort.value,
   section: sectionFilter.value,
-  // 服务端按 reads 表过滤：只返回未读。offset 口径见 nextOffset()。
   unread: unreadMode.value,
   favorite: favOnly.value,
   limit: PAGE,
 }));
 
-// 本地再过滤一道：滚动中刚标已读的卡片即时从视图消失，无需等下一批请求。
-// 真正的「只加载未读」在服务端完成（见 currentParams.unread）。
-const visibleClues = computed(() =>
-  unreadMode.value ? clues.value.filter((c) => !c.is_read) : clues.value
-);
-
-// 下一批的 offset：
-// - 全集模式（看已读/收藏）：数据集稳定，offset = 已加载条数。
-// - 未读模式：已读会从服务端未读集里移除，数据集缩小。用「已加载里仍为未读的条数」
-//   作偏移，正好等于未读集里已被消费的条数，保证不漏条、不重复。
-function nextOffset() {
-  return unreadMode.value ? clues.value.filter((c) => !c.is_read).length : clues.value.length;
-}
-
-// 重新加载（筛选/刷新/开关变更时调用）：清空列表回到第一批
+// 拉取当前页（整页替换，不追加）
 async function loadPage(withRounds = false) {
   loading.value = true;
   error.value = "";
-  seenIds.clear();
-  clues.value = [];
-  hasMore.value = false;
   // 整页重载：旧的「看过」记录对应的卡片已不在，重置计时状态（唯一的清空时机）。
   resetReadScanState();
   try {
-    const params = { ...currentParams.value, offset: 0 };
+    const baseOffset = (page.value - 1) * PAGE;
+    const offset = unreadMode.value ? Math.max(0, baseOffset - consumedUnread) : baseOffset;
+    const params = { ...currentParams.value, offset };
     let pg;
     if (withRounds) {
       const [r, p] = await Promise.all([fetchRounds(), fetchCluesPage(params)]);
@@ -358,74 +371,21 @@ async function loadPage(withRounds = false) {
     } else {
       pg = await fetchCluesPage(params);
     }
-    applyPage(pg);
+    clues.value = pg.clues || [];
+    total.value = pg.total || 0;
+    unreadTotal.value = pg.unread_total ?? unreadTotal.value;
+    // 用 ?? 而非 ||：清空已读/收藏后服务端返回 0，旧写法会把 0 当 falsy 而保留旧计数
+    readTotal.value = pg.read_total ?? readTotal.value;
+    favTotal.value = pg.fav_total ?? favTotal.value;
+    lastUpdate.value = pg.last_update ?? lastUpdate.value;
   } catch (e) {
     error.value = e.message;
   } finally {
     loading.value = false;
   }
-  // 关键：观察器必须在 loading=false 之后建立——否则此刻列表还是「加载中」占位、
-  // 哨兵元素不存在，setupLoadObserver 拿到 null 直接返回，导致只能手动点「加载更多」。
+  // 每次换页后重建滚动观察器：新卡片进入视野停留 2 秒即自动标记已读
   await nextTick();
   setupReadObserver();
-  setupLoadObserver();
-}
-
-// 把一批结果并入列表并刷新计数（首屏与追加共用）
-function applyPage(pg) {
-  for (const c of (pg.clues || [])) {
-    const k = String(c.clue_id);
-    if (seenIds.has(k)) continue;
-    seenIds.add(k);
-    clues.value.push(c);
-  }
-  total.value = pg.total || 0;
-  unreadTotal.value = pg.unread_total ?? unreadTotal.value;
-  // 用 ?? 而非 ||：清空已读/收藏后服务端返回 0，旧写法会把 0 当 falsy 而保留旧计数
-  readTotal.value = pg.read_total ?? readTotal.value;
-  favTotal.value = pg.fav_total ?? favTotal.value;
-  lastUpdate.value = pg.last_update ?? lastUpdate.value;
-  hasMore.value = !!pg.has_more;
-}
-
-// 哨兵是否仍在视口附近：加载后若还看得见就继续补，直到填满视口或没有更多。
-// 解决「内容比屏幕短 / 大屏下哨兵一直可见」时 IntersectionObserver 不重复回调的问题。
-function sentinelNearViewport() {
-  const el = loadSentinel.value;
-  if (!el) return false;
-  const r = el.getBoundingClientRect();
-  return r.top < (window.innerHeight || 0) + 300;
-}
-
-// 触底加载下一批（offset 见 nextOffset：未读模式用「已加载未读数」，避免错位漏条）
-async function loadMore() {
-  if (loadingMore.value || loading.value || !hasMore.value || error.value) return;
-  loadingMore.value = true;
-  try {
-    // 单轮最多连补 5 批（50 条），防止极端情况下无限循环
-    for (let i = 0; i < 5 && hasMore.value; i++) {
-      const params = { ...currentParams.value, offset: nextOffset() };
-      const pg = await fetchCluesPage(params);
-      applyPage(pg);
-      await nextTick();
-      setupReadObserver();   // 新卡片纳入自动已读观察
-      if (!sentinelNearViewport()) break;  // 哨兵已被推离视口，等用户继续滚
-    }
-  } catch (e) {
-    error.value = "加载更多失败：" + e.message;
-  } finally {
-    loadingMore.value = false;
-  }
-}
-
-// 底部哨兵：滚到列表尾部即自动加载下一批
-function setupLoadObserver() {
-  if (loadObserver) { loadObserver.disconnect(); loadObserver = null; }
-  if (typeof IntersectionObserver === "undefined" || !loadSentinel.value) return;
-  loadObserver = new IntersectionObserver((entries) => {
-    if (entries.some((e) => e.isIntersecting)) loadMore();
-  }, { rootMargin: "300px" });
-  loadObserver.observe(loadSentinel.value);
 }
 
 // ── 滚动自动已读 ──────────────────────────────────────────────
@@ -494,8 +454,8 @@ function resetReadScanState() {
 function setupReadObserver() {
   if (readObserver) { readObserver.disconnect(); readObserver = null; }
   if (scanTimer) { clearTimeout(scanTimer); scanTimer = null; }
-  // 关键：不清 readTimers/readSeen。loadMore 每批都会重建观察器，若在这里清空，
-  // 已停留够 2 秒、等待滚出视野标记的卡片会丢失「看过」记录 → 自动已读失效。
+  // 关键：不清 readTimers/readSeen。切页之外的观察器重建（如自动已读开关、
+  // 整页标记后）若清空，已停留够 2 秒、等待滚出视野标记的卡片会丢失「看过」记录。
   if (!autoMark.value) return;
   // 多阈值保证元素进出视口时都会回调；具体是否标记由 enoughVisible 自己算，
   // Safari / Firefox / Chrome 的 threshold 细节差异被抹平。
@@ -539,6 +499,7 @@ function markOneLocally(cid) {
   if (el) el.dataset.read = "1";
   pendingReads.add(cid);
   readTotal.value++;
+  if (unreadMode.value) consumedUnread++;
   if (!flushTimer) flushTimer = setTimeout(flushPendingReads, 900);
 }
 async function flushPendingReads() {
@@ -572,25 +533,28 @@ async function toggleFav(c) {
   }
 }
 
-// 整页：把当前页全部标已读。隐藏模式下随后重拉 → 直接进入下一批未读
+// 整页：把当前页全部标已读；勾选「隐藏已读」时随之刷新隐藏显示
 async function markPageRead() {
   const ids = clues.value.filter((c) => !c.is_read).map((c) => String(c.clue_id));
-  if (!ids.length) return;
-  const fresh = ids.filter((id) => !pendingReads.has(id));
-  for (const c of clues.value) c.is_read = 1;
-  readSeen.clear();
-  pendingReads.clear();
-  if (flushTimer) { clearTimeout(flushTimer); flushTimer = null; }
-  readTotal.value += fresh.length;
-  try {
-    await markRead(ids);
-    // 本地已读标记后 visibleClues 会自动过滤掉这些卡片；这里只需重建观察器
-    // （不再 loadPage 整页替换——滚动加载模式下那会清空已加载的列表）。
-    await nextTick();
-    setupReadObserver();
-  } catch (e) {
-    console.warn("[已读] 整页标记失败", e);
+  if (ids.length) {
+    const fresh = ids.filter((id) => !pendingReads.has(id));
+    for (const c of clues.value) c.is_read = 1;
+    readSeen.clear();
+    pendingReads.clear();
+    if (flushTimer) { clearTimeout(flushTimer); flushTimer = null; }
+    readTotal.value += fresh.length;
+    try {
+      await markRead(ids);
+    } catch (e) {
+      console.warn("[已读] 整页标记失败", e);
+    }
   }
+  // 勾选「隐藏已读」时，点已读按钮后重新拉取即显示下一批未读；取消勾选则留在原位只打标记
+  if (hideRead.value) {
+    page.value = 1;
+    consumedUnread = 0;
+    await loadPage();
+  } else setupReadObserver();
 }
 
 // 清除已读：默认按「资讯日期」清近 N 天（只重读这几天的），全部清除作为次级选项。
@@ -616,6 +580,8 @@ async function doClear(fn, label) {
     const n = (r && r.cleared) || 0;
     // loadPage 会用服务端的 read_total 刷新计数（按范围清时不能简单归零）
     pendingReads.clear();
+    page.value = 1;
+    consumedUnread = 0;
     await loadPage();
     window.alert(`已清除${label}已读标记：${n} 条恢复为未读。`);
   } catch (e) {
@@ -626,10 +592,11 @@ async function doClear(fn, label) {
 
 async function onReadPrefChange() {
   savePrefs();
-  // 先把本机待提交的已读写回服务端，保证重拉时口径一致。
+  // 切换开关会改变服务端取数口径（未读集 ↔ 全集），必须清空旧列表重拉。
+  // 先 flush 待提交的已读，避免刚标过的条目又出现在未读集里。
   await flushPendingReads();
-  // 切换「隐藏已读」会改变服务端取数口径（未读子集 ↔ 全集），旧列表的 offset 不再适用。
-  // 用户是主动点开的，清空回到顶部重拉符合预期，避免混用两种数据集导致漏条/重复。
+  page.value = 1;
+  consumedUnread = 0;
   await loadPage();
 }
 function onAutoMarkChange() {
@@ -638,8 +605,39 @@ function onAutoMarkChange() {
   else setupReadObserver();
 }
 
-// 筛选条件变化时，清空列表从头重新拉取
+// 深链页码越界（比如数据被清理后 ?page=50 已不存在）→ 自动落到最后一页
+async function clampPage() {
+  if (total.value > 0 && page.value > totalPages.value) {
+    page.value = totalPages.value;
+    consumedUnread = 0;
+    await loadPage();
+    writeUrlState("replace");
+  }
+}
+
+async function goPage(p) {
+  const tp = totalPages.value;
+  if (p < 1 || p > tp || p === page.value) return;
+  page.value = p;
+  jumpTo.value = "";
+  writeUrlState("push");
+  await loadPage();
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
+function prevPage() { goPage(page.value - 1); }
+function nextPage() { goPage(page.value + 1); }
+function doJump() {
+  const n = parseInt(jumpTo.value, 10);
+  if (!Number.isFinite(n)) { jumpTo.value = ""; return; }
+  const p = Math.min(totalPages.value, Math.max(1, n));
+  if (p === page.value) { jumpTo.value = ""; return; }
+  goPage(p);
+}
+
+// 筛选条件变化时，回到第一页重新拉取
 function onFilterChange() {
+  page.value = 1;
+  consumedUnread = 0;
   writeUrlState("replace");
   loadPage();
 }
@@ -651,8 +649,9 @@ function onFilterInput() {
   searchTimer = setTimeout(onFilterChange, 350);
 }
 
-// 刷新按钮：保留筛选，从头重新拉数据
+// 刷新按钮：保留当前页与筛选，只重新拉数据
 function reload() {
+  consumedUnread = 0;
   writeUrlState("replace");
   loadPage(true);
 }
@@ -758,10 +757,10 @@ const hasAdvancedFilter = computed(() =>
 );
 
 // 按「日期」分段（时间线视觉分隔，不做任何关联推算）
-// 用 visibleClues：隐藏已读由前端过滤，已读卡片不渲染也不占 DOM
+// 勾选「隐藏已读」时服务端已只返回未读；取消勾选时已读卡片也照常渲染
 const timeline = computed(() => {
   const map = {};
-  for (const c of visibleClues.value) {
+  for (const c of clues.value) {
     const day = dateStr(c) || "未知日期";
     (map[day] = map[day] || []).push(c);
   }
@@ -880,13 +879,13 @@ function origUrl(c) {
         class="fav-filter"
         :class="{ active: favOnly }"
         @click="favOnly = !favOnly; onFilterChange()"
-        :title="favOnly ? '当前只看收藏（已读的收藏也会显示），点击取消' : '只看收藏的资讯，不受已读/隐藏已读影响'"
+        :title="favOnly ? '当前只看收藏（已读的收藏也会显示），点击取消' : '只看收藏的资讯，已读的收藏也会显示'"
       >★ 只看收藏</button>
     </div>
 
     <!-- 阅读操作：并入头部「选项」，默认收起；原底部悬浮条取消 -->
     <div class="readbar readbar-options" v-if="showOptions">
-      <label class="rchk" title="勾选后已读资讯从列表消失（本机即时过滤，已读状态本身仍跨设备同步）">
+      <label class="rchk" title="勾选后服务端只返回未读，翻页/刷新即隐藏已读；滚动自动已读仍只打 ✓ 标记、不自动刷新隐藏。取消勾选则保持全集翻页">
         <input type="checkbox" v-model="hideRead" @change="onReadPrefChange"> 隐藏已读
       </label>
       <label class="rchk" title="看过的卡片往下滚出视野后才标已读，正在读的不会变色；快速划过不算">
@@ -895,7 +894,7 @@ function origUrl(c) {
       <label class="rchk" title="每 20 分钟弹出一次柔和的休息提醒（页面不可见时不计时），保护眼睛">
         <input type="checkbox" v-model="restReminder" @change="onRestPrefChange"> 休息提醒
       </label>
-      <button class="rbtn pg-mark" @click="markPageRead" :disabled="loading || !visibleClues.length" title="把当前已加载的资讯全部标为已读">已加载全标已读</button>
+      <button class="rbtn pg-mark" @click="markPageRead" :disabled="loading || !clues.length" title="读完这一页，点一下把这页全部标为已读">本页全标已读</button>
       <span class="rstat">已读 <b>{{ readTotal }}</b> 条</span>
       <span class="rstat">收藏 <b>{{ favTotal }}</b> 条</span>
       <span class="rclear" title="按资讯日期恢复近 N 天的已读，方便重读这几天的评论">
@@ -908,8 +907,8 @@ function origUrl(c) {
       </span>
     </div>
 
-    <div v-if="loading && !clues.length" class="loading">加载中…</div>
-    <div v-else-if="error && !clues.length" class="error">错误：{{ error }}</div>
+    <div v-if="loading" class="loading">加载中…</div>
+    <div v-else-if="error" class="error">错误：{{ error }}</div>
     <div v-else-if="!total" class="empty">
       <template v-if="favOnly">
         还没有收藏的资讯。点资讯右上角的 ☆ 收藏，之后即使已读也能在「只看收藏」里找到。
@@ -918,11 +917,7 @@ function origUrl(c) {
       <template v-else-if="unreadMode && readTotal">✓ 未读的都看完了（累计已读 {{ readTotal }} 条）· 关闭「隐藏已读」可回看全部。</template>
       <template v-else>暂无数据。请先让上传工具运行一轮并开启上传（--upload 指定 Worker 地址）。</template>
     </div>
-    <div
-      v-else-if="!visibleClues.length"
-      class="empty"
-      :title="'累计已标记 ' + readTotal + ' 条。关闭「隐藏已读」可回看；重读某几天用底部「更多 → 清除 → 近 N 天 → 恢复未读」。'"
-    >本批 {{ clues.length }} 条已读完 ✓（累计 {{ readTotal }} 条）· 下滚加载下一批，关闭「隐藏已读」可回看</div>
+    <div v-else-if="!clues.length" class="empty">本页暂无内容，点「刷新」重试。</div>
     <div v-else>
       <div v-for="[day, items] in timeline" :key="day">
         <div class="day-divider">{{ dayLabel(day) }}</div>
@@ -977,15 +972,33 @@ function origUrl(c) {
         </div>
       </div>
 
-      <!-- 滚动加载状态：总数 / 未读数 / 已加载数；底部哨兵进入视口即加载下一批 -->
-      <div class="load-status">
-        <span class="ls-stat">共 <b>{{ total }}</b> 条 · 已加载 <b>{{ clues.length }}</b> 条</span>
-        <button v-if="hasMore" class="ls-more" @click="loadMore" :disabled="loadingMore || !!error">
-          {{ loadingMore ? "加载中…" : "加载更多 ↓" }}
-        </button>
-        <span v-else class="ls-end">— 已全部加载 —</span>
+      <div class="pager" v-if="total > 0">
+        <button class="pg-btn nav" :disabled="page <= 1 || loading" @click="prevPage">‹ 上一页</button>
+        <span class="pg-nums">
+          <button
+            v-for="(p, i) in pageList"
+            :key="i"
+            :class="['pg-btn', 'num', { active: p === page, ellipsis: p === '…' }]"
+            :disabled="p === '…' || loading"
+            @click="p !== '…' && goPage(p)"
+          >{{ p }}</button>
+        </span>
+        <button class="pg-btn nav" :disabled="page >= totalPages || loading" @click="nextPage">下一页 ›</button>
+        <span class="pg-jump">
+          跳至
+          <input
+            type="number" min="1" :max="totalPages" inputmode="numeric"
+            v-model="jumpTo" @keyup.enter="doJump" :disabled="loading"
+            :placeholder="String(page)" aria-label="跳转到指定页码"
+          >
+          页
+          <button class="pg-btn" :disabled="loading" @click="doJump">Go</button>
+        </span>
       </div>
-      <div ref="loadSentinel" class="load-sentinel" aria-hidden="true"></div>
+      <div class="pg-caption" v-if="total > 0">
+        <span>第 {{ page }} / {{ totalPages }} 页 · 每页 {{ PAGE }} 条 · 共 {{ total }} 条</span>
+        <button class="rbtn pg-mark-tail" @click="markPageRead" :disabled="loading || !clues.length" title="读完这一页，点一下把这页全部标为已读">本页全标已读</button>
+      </div>
     </div>
 
     <div class="app-version" :title="'代码版本 ' + BUILD_HASH + ' · 构建于 ' + BUILD_TIME">

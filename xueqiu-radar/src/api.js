@@ -28,17 +28,15 @@ export async function fetchRounds() {
   return data.rounds || [];
 }
 
-// 拉取一批线索（滚动加载：offset/limit 追加 + 服务端筛选 + 排序）
+// 分页拉取线索（整页替换：offset = (page-1)*limit + 服务端筛选 + 排序）
 // params: { stock, q, min, order, sort, section, favorite, unread, limit, offset }
 //   sort: "ts"(默认，按时间) | "jev"(按 Jev 价值分降序)
 //   section: ""(全部) | "recommend"(推荐) | "hot"(热门) | "follow"(关注) | "topic"(热点话题)
 //   favorite:true = 只看收藏（服务端按 favorites 表过滤，此时自动忽略 unread）
-//   unread:true   = 只看未读（服务端按 reads 表过滤；默认阅读模式开启）
-// 注意 offset 语义随 unread 变化：
-//   unread=false：数据集稳定（全部线索），offset = 已加载条数。
-//   unread=true ：数据集是「当前未读集」，用户标已读会让它缩小；调用方须传
-//                 「已加载条目中仍为未读的数量」作 offset，才不会错位漏条。
-// 返回: { clues, total, unread_total, read_total, fav_total, has_more, limit, offset }
+//   unread:true   = 只看未读（服务端按 reads 表过滤；勾选「隐藏已读」时传，
+//                   翻页数据集即未读集；自动标已读使未读集缩小时，调用方需用
+//                   consumedUnread 补偿 offset 避免漏条。取消勾选时不传，保持全集翻页）
+// 返回: { clues, total, unread_total, read_total, fav_total, last_update, has_more, limit, offset }
 export async function fetchCluesPage(params = {}) {
   const p = new URLSearchParams();
   if (params.stock) p.set("stock", params.stock);

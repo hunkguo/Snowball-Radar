@@ -557,6 +557,10 @@ input:focus, select:focus { border-color: var(--accent); }
   font-variant-numeric: tabular-nums;
   margin: 2px 0 0;
 }
+.pg-caption .pg-mark-tail {
+  font-size: calc(11px * var(--fs));
+  padding: 3px 9px;
+}
 
 /* 右下浮动导航：上下箭头合成一个竖向胶囊，避免两个悬浮圆球并排突兀。
    颜色全部走主题变量，浅色护眼 / 深色下都能自然融入。 */
@@ -778,41 +782,4 @@ input:focus, select:focus { border-color: var(--accent); }
   }
   .readbar-options .rbtn { padding: 5px 8px; font-size: calc(11px * var(--fs)); }
   .app-version { font-size: calc(10px * var(--fs)); padding-bottom: 8px; }
-}
-
-/* ── 滚动加载状态条（替代分页按钮）──────────────────────────── */
-.load-status {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-wrap: wrap;
-  gap: 10px 14px;
-  margin: 22px 0 8px;
-  padding: 10px 16px;
-  background: var(--panel);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  font-size: calc(12px * var(--fs));
-  color: var(--muted);
-}
-.load-status .ls-stat b {
-  color: var(--text);
-  font-variant-numeric: tabular-nums;
-}
-.load-status .ls-more {
-  padding: 5px 14px;
-  font-size: calc(12px * var(--fs));
-  color: var(--accent);
-  background: var(--panel-2);
-  border: 1px solid var(--accent);
-  border-radius: 8px;
-  cursor: pointer;
-  white-space: nowrap;
-}
-.load-status .ls-more:hover:not(:disabled) { background: var(--accent); color: var(--panel); }
-.load-status .ls-more:disabled { opacity: 0.5; cursor: default; }
-.load-status .ls-end { opacity: 0.7; }
-.load-sentinel { height: 1px; }
-@media (max-width: 640px) {
-  .load-status { gap: 8px 10px; padding: 10px 12px; font-size: calc(11px * var(--fs)); }
 }
