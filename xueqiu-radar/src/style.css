@@ -115,6 +115,22 @@ button:hover { border-color: var(--accent); }
 }
 .panel-toggle:hover { color: var(--text); border-color: var(--accent); }
 .panel-toggle.on { color: var(--accent); border-color: var(--accent); background: var(--panel-2); }
+/* 头部常驻刷新：与「选项」同款低调文字按钮，不用展开即可重拉当前页 */
+.topbar-refresh {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  font-size: calc(12px * var(--fs));
+  padding: 5px 10px;
+  background: transparent;
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  white-space: nowrap;
+}
+.topbar-refresh:hover:not(:disabled) { color: var(--text); border-color: var(--accent); }
+.topbar-refresh:disabled { opacity: 0.5; cursor: default; }
 .panel-toggle .dirty-dot {
   width: 6px;
   height: 6px;
@@ -414,6 +430,17 @@ input:focus, select:focus { border-color: var(--accent); }
   font-size: calc(11px * var(--fs));
   font-weight: 600;
   color: var(--amber);
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 1px 7px;
+  cursor: help;
+}
+/* 「原帖」：区分作者自己发的原文正文与评论 */
+.clue .meta .post-flag {
+  font-size: calc(11px * var(--fs));
+  font-weight: 600;
+  color: var(--accent);
   background: var(--panel-2);
   border: 1px solid var(--border);
   border-radius: 999px;
@@ -727,6 +754,8 @@ input:focus, select:focus { border-color: var(--accent); }
     gap: 6px;
     width: 100%;
   }
+  /* 收起时只有「刷新/选项」两枚常驻按钮，均分一行更协调 */
+  .topbar-actions:not(.expanded) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .topbar-actions > button {
     padding: 6px 4px;
     font-size: calc(12px * var(--fs));

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         雪球雷达 · 无人值守保号版 v3
 // @namespace    https://snowball-radar.local/userscript
-// @version      3.6.0
+// @version      3.7.0
 // @description  油猴全自动抓取雪球评论（推荐 / 热门 / 关注 三源）并上传 Worker。打开即后台常驻，无需点击。打分侧重产业链一线 / 未公开经营信息，含实测校准的选择器、账号池轮换、WAF/封号自动退避、跨轮断点续跑。
 // @author       hunk / WorkBuddy
 // @match        https://xueqiu.com/*
@@ -41,6 +41,14 @@
   //  4. 未登录访问 /<post_id> 会被重定向回首页
   //  5. 热门列表 items[].id 是序号（973959），真实帖子 id 在 original_status.id
   // ══════════════════════════════════════════════════════════════
+  //  v3.7.0 补齐「作者自己发的原文」（2026-12-26）：
+  //   · 此前 normalizePost 只保留帖子 id/标题/作者、直接丢弃正文，主循环也只把
+  //     评论送进 extractClues → 原帖正文从未进入线索库，前端「原文」只是跳转链接；
+  //   · 列表接口自带 description/text，另用 /statuses/show.json?id=<post_id>
+  //     （已验证的 ALIVE_PROBE 同款公开接口）补全文，失败自动降级列表正文；
+  //   · 原帖按 clue_id="p_"+post_id 作为独立候选与评论共用打分/攒批/去重链路，
+  //     标签 src:post 供前端显示「原帖」；post_author_id/user_id 均填帖子作者。
+  // ══════════════════════════════════════════════════════════════
   //  v3.6.0 打分重构（2026-12-18）：面向「上市公司未公开信息」
   //   · 原词表偏已公开资讯（公告/财报/中标），转述公告得 8 分、转述新闻 7 分，
   //     而「经销商说库存降到 20 天」只有 5 分、「去核实产线没停产」只有 2 分 → 系统性漏掉一线线索；
@@ -71,6 +79,7 @@
     totalPostsPerRound: 12,              // 每轮总帖数预算，按启用的板块均分（新增板块不增加请求量）
     minIntervalMin: 150, maxIntervalMin: 240,
     sections: "recommend,hot,follow",   // 2026-10-23 默认启用「关注」；取不到会自动跳过
+    fetchOriginal: true,                // 抓取帖子作者自己发的原文正文（show.json 补全文 + 打分入库）
     autoStart: true, notify: true,
     batch_min: 30, batch_interval: 90,   // 攒批阈值与最长等待
     // 夜间静默时段（24 小时制整点）。开始 = 结束 表示**全天运行、不静默**。
@@ -901,9 +910,49 @@
     if (!u.screen_name) { if (drop) drop.noUser++; return null; }
     // 正文字段也可能是 text（长文/转帖），以前只认 description/title 会误丢
     if (!(p.description || p.title || p.text)) { if (drop) drop.noText++; return null; }
-    return { id: String(p.id), title: cleanText(p.title||""),
+    // 保留作者自己发的正文（此前直接丢弃，导致原文从未进入线索库）
+    const body = cleanText(p.text || p.description || "");
+    return { id: String(p.id), title: cleanText(p.title||""), text: body,
              screen_name: u.screen_name, user_id: String(u.id || ""),
-             created_at: p.created_at||0 };
+             created_at: p.created_at||0,
+             like_count: p.like_count || 0, reply_count: p.reply_count || 0 };
+  }
+
+  // 原帖正文补全：列表接口的 description 可能是摘要，用 /statuses/show.json 取完整正文。
+  // 该接口即 ALIVE_PROBE 同款（公开、恒 200），带登录 cookie 经 xqJson 调用；
+  // 失败/风控一律静默降级列表正文，绝不因增强功能中断原本的评论抓取。
+  const ORIGINAL_CACHE = new Map();
+  async function fetchPostOriginal(p) {
+    const fallback = [p.title, p.text].filter(Boolean).join(" ").trim();
+    if (!CFG.fetchOriginal || !p.id) return { text: fallback, from: "list", meta: null };
+    const cached = ORIGINAL_CACHE.get(p.id);
+    if (cached !== undefined) return { text: cached.text || fallback, from: cached.text ? "cache" : "list", meta: cached.meta };
+    const r = await xqJson("/statuses/show.json?id=" + encodeURIComponent(p.id));
+    let full = "", meta = null;
+    if (r.ok && r.data) {
+      const outer = r.data;
+      const u = unwrapPost(outer);
+      if (u && typeof u === "object") {
+        const title = cleanText(u.title || outer.title || "");
+        const body = cleanText(u.text || u.description || outer.text || outer.description || "");
+        // 转发帖：外层转发语 + 被转发原帖正文，避免只剩「转发」两个字
+        const rt = (u !== outer && typeof outer === "object")
+          ? cleanText(outer.text || outer.description || "") : "";
+        const parts = [title, rt && rt !== body ? rt : "", body].filter(Boolean);
+        full = Array.from(new Set(parts)).join(" ").trim();
+        meta = { created_at: u.created_at || outer.created_at || 0,
+                 like_count: u.like_count || outer.like_count || 0,
+                 reply_count: u.reply_count || outer.reply_count || 0 };
+      }
+    }
+    // 只缓存成功结果：临时 WAF/超时不要在该帖整个会话里永久降级
+    if (full) {
+      ORIGINAL_CACHE.set(p.id, { text: full, meta });
+      if (ORIGINAL_CACHE.size > 300) ORIGINAL_CACHE.delete(ORIGINAL_CACHE.keys().next().value);
+    }
+    ROUND.originalFetched++;
+    if (!full && r.kind !== "ok" && r.kind !== "parse") ROUND.originalFailed++;
+    return full ? { text: full, from: "show", meta } : { text: fallback, from: "list", meta };
   }
 
   // 「关注」时间线：雪球多次改版，路径不保证稳定 → 准备多个候选逐个试，
@@ -1216,6 +1265,10 @@
     for (const c of comments) {
       if (seenSet.has(c.id) || local.has(c.id)) { ROUND.seenSkip++; continue; }
       const { score, tags, stocks, insight } = scoreComment(c.text, c.like_count, c.reply_count, c.user_id);
+      // 原帖普遍较长、互动数高，容易仅靠事件词+赞评过阈值；加一道信息量门，
+      // 只收有一手信号或具体经营数字的正文，避免纯转述/观点帖灌库。
+      if (c.is_post && insight < 2) continue;
+      if (c.is_post) tags.push("src:post");   // 前端据此标注「原帖」，区别于评论
       let finalScore = score;
       if (score < threshold) {
         // 阈值保护：命中完整「未公开线索」结构（insight:lead）且信息价值足够高的评论，
@@ -1369,14 +1422,16 @@
 
   // 单轮诊断计数：每轮开始重置、结束汇总，用来回答"到底漏了多少"
   const ROUND = { posts:0, comments:0, cands:0, seenSkip:0, fieldDrop:0,
-                  tailPages:0, partialPosts:0, cachedPages:0 };
+                  tailPages:0, partialPosts:0, cachedPages:0,
+                  originalFetched:0, originalFailed:0, originalCands:0 };
   // 最近一次 extractClues 的截断情况（候选超上限时给出明确提示）
   let LAST_EXTRACT = { total: 0, cap: 0, kept: 0, rescued: 0 };
   let LAST_RESCUE = 0;
   let LAST_ROUND = null;   // 上轮诊断快照（面板展示用）
   function roundReset() {
     Object.assign(ROUND, { posts:0, comments:0, cands:0, seenSkip:0, fieldDrop:0,
-                          tailPages:0, partialPosts:0, cachedPages:0 });
+                          tailPages:0, partialPosts:0, cachedPages:0,
+                          originalFetched:0, originalFailed:0, originalCands:0 });
   }
 
   function log(t) {
@@ -1449,6 +1504,7 @@
       log(`板块：${sections.map((s) => SEC_LABEL[s] || s).join(" + ")}`
         + `（每板块 ${perSection} 帖 · 总预算 ${CFG.totalPostsPerRound}）`);
       const all = [];
+      const originals = [];   // 帖子作者自己发的原文正文（与评论共用打分/上传链路）
       let aborted = null;
       let emptyCount = 0;   // 本轮「接口正常但 0 评论」的帖子数（区分「帖无评论」与「登录失效」）
 
@@ -1472,6 +1528,22 @@
         log(`  有效帖子 ${pr.posts.length} 条`);
         for (const p of pr.posts) {
           if (ST.stopped) break;
+          // 先取作者自己发的原文正文，再抓评论；即使该帖 0 评论，原文也可能有价值
+          const orig = await fetchPostOriginal(p);
+          if (orig.text) {
+            const pm = orig.meta || {};
+            originals.push({
+              id: "p_" + p.id, is_post: true,
+              user_name: p.screen_name, user_id: p.user_id,
+              post_author: p.screen_name, post_author_id: p.user_id,
+              post_id: p.id, section,
+              time_str: epochToBeijing(pm.created_at || p.created_at || 0, false),
+              created_at: pm.created_at || p.created_at || 0,
+              like_count: pm.like_count || p.like_count || 0,
+              reply_count: pm.reply_count || p.reply_count || 0,
+              text: orig.text.slice(0, 1500),
+            });
+          }
           const cr = await getComments(p.id);
           if (cr.kind !== "ok") {
             // 「empty」= 接口 200 但 0 条评论：可能是帖子本身没评论（正常、无害），
@@ -1546,8 +1618,10 @@
       bump("rounds");
       stat.comments += all.length;
       persist();
-      log(`共 ${all.length} 条评论，打分中…`);
-      const cands = extractClues(all, CFG.threshold);
+      ROUND.originalCands = originals.length;
+      log(`共 ${all.length} 条评论 + ${originals.length} 条原帖（show补全 ${ROUND.originalFetched}`
+        + (ROUND.originalFailed ? ` · 降级 ${ROUND.originalFailed}` : "") + `），打分中…`);
+      const cands = extractClues(originals.concat(all), CFG.threshold);
       log(`▲ 候选 ${cands.length} 条（阈值 ${CFG.threshold}）`);
       if (LAST_EXTRACT.rescued) log(`  ◆ 一手线索保底捞回 ${LAST_EXTRACT.rescued} 条`);
       if (LAST_EXTRACT.total > LAST_EXTRACT.kept) {
@@ -1555,7 +1629,7 @@
           + `按线索强度截断（漏 ${LAST_EXTRACT.total - LAST_EXTRACT.kept} 条）`);
       }
       ROUND.cands = cands.length;
-      log(`诊断：帖子 ${ROUND.posts} · 评论 ${all.length} · 候选 ${cands.length}`
+      log(`诊断：帖子 ${ROUND.posts}（原文 ${originals.length}）· 评论 ${all.length} · 候选 ${cands.length}`
         + ` · seen跳过 ${ROUND.seenSkip}`
         + (ROUND.fieldDrop ? ` · 字段丢弃 ${ROUND.fieldDrop}` : "")
         + (emptyCount ? ` · 空帖 ${emptyCount}` : "")

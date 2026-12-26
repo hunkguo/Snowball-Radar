@@ -199,7 +199,7 @@ function savePrefs() {
 const total = ref(0);          // 当前筛选下的总条数（服务端返回）
 const unreadTotal = ref(0);    // 未读条数（服务端返回，不受本地隐藏开关影响）
 const page = ref(1);
-const PAGE = 50;
+const PAGE = 25;
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / PAGE)));
 // 页码序列：以当前页为中心取 5 个连续页码（贴边时自动补齐，始终满 5 个），
 // 首末页常驻，缺口用 … 省略；再配合「跳至 N 页」一步直达，按钮少但不丢失定位能力。
@@ -792,6 +792,10 @@ function isLead(c) {
   const all = Array.isArray(c.tags) ? c.tags : [];
   return all.some((t) => t === "insight:lead" || t === "insight:undisclosed" || t === "insight:rescue");
 }
+// 油猴脚本 v3.7.0 起，帖子作者自己发的原文正文也参与打分入库，带 src:post 标签
+function isOriginal(c) {
+  return (Array.isArray(c.tags) ? c.tags : []).includes("src:post");
+}
 
 // 点击用户名 → 来源站用户主页（便于关注）
 function userUrl(c) {
@@ -799,10 +803,13 @@ function userUrl(c) {
 }
 // 「原文」按钮 → 来源站帖子页（地址格式 /<帖子作者ID>/<帖子ID>）
 // 注意：不能用「评论者ID + 评论ID(clue_id)」，该形式在来源站返回 404；
-// 必须用帖子作者的数字 ID（post_author_id）+ 帖子 ID（post_id）才能正确打开。
+// 优先用帖子作者的数字 ID（post_author_id）；老数据/旧版油猴脚本没带该字段时，
+// 退回评论者 user_id 兜底（评论者常就是发帖人），保证「原文」始终可点。
 function origUrl(c) {
-  if (!c.post_author_id || !c.post_id) return "";
-  return "https://xueqiu.com/" + encodeURIComponent(c.post_author_id) + "/" + encodeURIComponent(c.post_id);
+  if (!c.post_id) return "";
+  const uid = c.post_author_id || c.user_id;
+  if (!uid) return "";
+  return "https://xueqiu.com/" + encodeURIComponent(uid) + "/" + encodeURIComponent(c.post_id);
 }
 </script>
 
@@ -813,7 +820,13 @@ function origUrl(c) {
         <h1>股票线索雷达</h1>
         <div class="sub" v-if="total">未读 {{ unreadTotal }} 条<span v-if="lastUpdate" class="last-update" :title="lastUpdateTip"> · {{ lastUpdateText }}</span></div>
       </div>
-      <div class="topbar-actions">
+      <div class="topbar-actions" :class="{ expanded: showOptions }">
+        <button
+          class="topbar-refresh"
+          @click="reload"
+          :disabled="loading"
+          title="重新拉取当前页（勾选「隐藏已读」时同步隐藏本页已读）"
+        >↻ 刷新</button>
         <button
           class="panel-toggle"
           :class="{ on: showOptions, dirty: hasAdvancedFilter }"
@@ -828,7 +841,6 @@ function origUrl(c) {
             @click="asc = !asc; onFilterChange()"
             :title="asc ? '当前旧在前（时间升序），点击改为新在前' : '当前新在前（时间倒序），点击改为旧在前'"
           >{{ asc ? "旧在前 ↑" : "新在前 ↓" }}</button>
-          <button @click="reload">刷新</button>
           <button
             class="theme-toggle"
             @click="toggleTheme"
@@ -958,6 +970,7 @@ function origUrl(c) {
 
           <div class="meta">
             <span :class="['score', scoreClass(c.score)]">分 {{ c.score || 0 }}</span>
+            <span v-if="isOriginal(c)" class="post-flag" title="帖子作者自己发的原文正文（非评论）">原帖</span>
             <span v-if="isLead(c)" class="lead-flag" title="命中一手信源与未公开经营指标，可能是产业链一线信息">◆ 一线线索</span>
             <span v-if="jevLabel(c)" class="jev" :title="`Jev 投资参考价值 ${jevLabel(c)}`">价值 {{ jevLabel(c) }}</span>
             <span>赞 {{ c.like_count || 0 }}</span>
